@@ -391,6 +391,13 @@ h3{font-size:12px;font-weight:700;color:var(--ink2);margin-bottom:.75rem;text-tr
           <div class="field" style="max-width:280px"><label>対象期間</label>
             <select id="month-sel" onchange="renderMonthly();renderMonthlySummary();"></select>
           </div>
+          <div class="field" style="max-width:320px;justify-content:flex-end">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700">
+              <input type="checkbox" id="show-retired" onchange="setShowRetired(this.checked)" style="width:auto;margin:0">
+              退職者も表示する
+            </label>
+            <div style="font-size:11px;color:var(--ink3);margin-top:2px">オフでも、対象期間に出勤記録がある退職者は表示されます</div>
+          </div>
         </div>
 
         <div class="card" style="overflow-x:auto">
@@ -747,6 +754,24 @@ function pKey(d){const x=new Date(d);let y=x.getFullYear(),m=x.getMonth();if(x.g
 function pLabel(k){const[y,m]=k.split('-').map(Number);let ny=y,nm=m+1;if(nm>12){nm=1;ny++;}return`${y}年${m}月21日〜${ny}年${nm}月20日`}
 const fStaff=()=>storeF==='all'?staffList:staffList.filter(s=>s.store===storeF);
 const fRecs=()=>{if(storeF==='all')return records;const ids=new Set(fStaff().map(s=>s.id));return records.filter(r=>ids.has(r.staffId))};
+
+/* ── 退職者の表示切替（月次集計用） ──
+   退職フラグ(st.retired)が立っているスタッフは、「退職者も表示する」がオフのとき月次集計から隠す。
+   ただし対象期間に出勤記録がある場合は、最終月の給与の取りこぼしを防ぐため表示する。 */
+let showRetired=false;
+function isShownInMonthly(st,key){
+  if(!st.retired||showRetired)return true;
+  return records.some(r=>r.staffId===st.id&&pKey(r.date)===key);
+}
+const monthlyStaff=key=>fStaff().filter(s=>isShownInMonthly(s,key));
+function setShowRetired(v){showRetired=!!v;renderMonthly();renderMonthlySummary();}
+function toggleRetired(id){
+  const st=staffList.find(s=>s.id===id);if(!st)return;
+  const msg=st.retired?`${st.name} さんを復職（在籍）に戻しますか？`:`${st.name} さんを退職にしますか？\n（月次集計で非表示にできます。過去の記録は残ります）`;
+  if(!confirm(msg))return;
+  if(st.retired)delete st.retired;else st.retired=true;
+  cloudSave();renderAll();
+}
 
 /* ── 店舗区分（本店＋ヘルプ） ── */
 const STORE_OPTIONS=['木屋町御池個室店','木屋町御池個室店ヘルプ','烏丸三条個室店','烏丸三条個室店ヘルプ'];
@@ -1129,8 +1154,8 @@ function buildMOpts(){
 function renderMonthly(){
   const key=document.getElementById('month-sel')?.value;
   const mDiv=document.getElementById('monthly-members'),cont=document.getElementById('monthly-content');
-  const sl=fStaff();
-  if(!sl.length){mDiv.innerHTML='';cont.innerHTML='<div class="empty">スタッフが登録されていません</div>';return;}
+  const sl=monthlyStaff(key);
+  if(!sl.length){mDiv.innerHTML='';cont.innerHTML='<div class="empty">表示するスタッフがいません</div>';return;}
   if(!_mStaff||!sl.find(s=>s.id===_mStaff))_mStaff=sl[0].id;
   mDiv.innerHTML=sl.map(s=>`<button class="member-btn ${_mStaff===s.id?'active':''}" onclick="selMStaff(${s.id})">${s.name}</button>`).join('');
   const st=sl.find(s=>s.id===_mStaff);if(!st)return;
@@ -1178,7 +1203,7 @@ function selMStaff(id){_mStaff=id;renderMonthly()}
 
 /* ── 全スタッフ月次集計（コピー＆CSV用） ── */
 function buildMonthlySummaryRows(key){
-  const sl=fStaff();
+  const sl=monthlyStaff(key);
   const header=['スタッフ名','店舗','出勤日数','平日労働時間(h)','割増日労働時間(h)','繁忙期時間(h)','深夜手当(円)','交通費(円)','各種手当(円)','繁忙期手当(円)','支給合計(円)','所得税(円)','差引支給額(円)'];
   const dataRows=sl.map(st=>{
     const recs=records.filter(r=>r.staffId===st.id&&pKey(r.date)===key);
@@ -1239,7 +1264,7 @@ function exportSummaryCSV(){
 
 /* ── 印刷用レイアウト（スタッフ＝列、項目＝行） ── */
 function buildPrintStats(key,store){
-  return staffList.filter(s=>s.store===store).map(st=>{
+  return staffList.filter(s=>s.store===store&&isShownInMonthly(s,key)).map(st=>{
     const recs=records.filter(r=>r.staffId===st.id&&pKey(r.date)===key);
     const wdRecs=recs.filter(r=>!r.sp),spRecs=recs.filter(r=>r.sp);
     const wdH=wdRecs.reduce((s,r)=>s+r.nHours+r.nightHours,0);
@@ -1351,7 +1376,7 @@ function saveRecordEdit(){
 function exportCSV(){
   const key=document.getElementById('month-sel')?.value;if(!key){alert('期間を選択してください');return;}
   const rows=[['スタッフ名','店舗','日付','曜日','出勤','退勤','労働時間(h)','平日/割増','深夜時間(h)','時給(円)','交通費(円)','給与合計(円)']];
-  fStaff().forEach(st=>{
+  monthlyStaff(key).forEach(st=>{
     const recs=records.filter(r=>r.staffId===st.id&&pKey(r.date)===key).sort((a,b)=>a.date.localeCompare(b.date));
     recs.forEach(r=>rows.push([st.name,st.store,r.date,DOW[new Date(r.date).getDay()],r.inT,r.outT,r.totalHours,r.sp?'割増日':'平日',Math.round(r.nightHours*10)/10,r.ew,r.transport||0,r.totalPay]));
     if(recs.length){
@@ -1475,8 +1500,9 @@ function renderStaffList(){
     <div style="margin-bottom:.75rem">
       <div class="store-badge ${storeColorClass(store)}" style="margin-bottom:.5rem;display:inline-block">${store}</div>
       ${list.map(s=>`<div class="list-item">
-        <div><span style="font-weight:700">${s.name}</span><span style="font-family:'DM Mono',monospace;color:var(--ink2);margin-left:10px">¥${s.wage.toLocaleString()}/h</span>${s.allowance?`<span style="font-family:'DM Mono',monospace;color:var(--purple);margin-left:8px">手当¥${s.allowance.toLocaleString()}/月</span>`:''}</div>
+        <div${s.retired?' style="opacity:.55"':''}><span style="font-weight:700">${s.name}</span>${s.retired?'<span class="badge b-warn" style="margin-left:8px">退職</span>':''}<span style="font-family:'DM Mono',monospace;color:var(--ink2);margin-left:10px">¥${s.wage.toLocaleString()}/h</span>${s.allowance?`<span style="font-family:'DM Mono',monospace;color:var(--purple);margin-left:8px">手当¥${s.allowance.toLocaleString()}/月</span>`:''}</div>
         <div style="display:flex;gap:6px">
+          <button class="btn btn-outline" style="padding:4px 10px;font-size:11px" onclick="toggleRetired(${s.id})">${s.retired?'復職にする':'退職にする'}</button>
           <button class="btn btn-amber" style="padding:4px 10px;font-size:11px" onclick="openModal(${s.id})">✏️ 編集</button>
           <button class="btn btn-ghost" style="padding:4px 10px;font-size:11px" onclick="removeStaff(${s.id})">削除</button>
         </div>
