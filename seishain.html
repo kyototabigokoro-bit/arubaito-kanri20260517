@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="ja"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>正社員 勤怠・有給</title>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&amp;family=DM+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+/* VOICE work — シフト給与管理アプリと同じ系統の業務ツール
+   IDEA タイムカードと有給休暇管理簿。打刻は壁の打刻機、有給は台帳
+   PICTURE 社員：大きな時計と4つの打刻ボタン／管理者：今日の出勤ボード
+   COLOUR 既存アプリの和紙色の地、墨、深緑。休憩=琥珀、警告=赤
+   TYPE Zen Kaku Gothic New + DM Mono（時刻・数字）
+   LAYOUT 上部固定ヘッダー＋タブ。PCは2〜4列カード、スマホは1列 */
+:root{
+  --ink:#0F1612;--ink2:#3D4A42;--ink3:#55655B;
+  --paper:#F5F3EE;--paper2:#EAE8E2;--surface:#FFFFFF;
+  --green:#1A7A56;--green2:#0F5038;--green-pale:#D4EDDF;
+  --amber:#A8650E;--amber-pale:#FBF0DC;
+  --red:#A02828;--red-pale:#F8E8E8;
+  --blue:#1A5CA0;--blue-pale:#E0ECFB;
+  --border:rgba(15,22,18,.12);--shadow:0 2px 12px rgba(15,22,18,.08);
+  --login-bg:#0F1612;--on:#fff;--r:10px;--rs:6px;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --ink:#E6ECE8;--ink2:#B7C4BC;--ink3:#8B9B91;--paper:#0E1411;--paper2:#1B2520;--surface:#151D19;
+  --green:#3FB585;--green2:#2E9A6E;--green-pale:#173A2B;--amber:#E5A24A;--amber-pale:#3A2A12;
+  --red:#F07A7A;--red-pale:#3D1A1A;--blue:#7AB2F0;--blue-pale:#162A40;--border:rgba(230,236,232,.12);
+  --shadow:0 2px 12px rgba(0,0,0,.4);--login-bg:#050807;--on:#06140E}}
+:root[data-theme=dark]{
+  --ink:#E6ECE8;--ink2:#B7C4BC;--ink3:#8B9B91;--paper:#0E1411;--paper2:#1B2520;--surface:#151D19;
+  --green:#3FB585;--green2:#2E9A6E;--green-pale:#173A2B;--amber:#E5A24A;--amber-pale:#3A2A12;
+  --red:#F07A7A;--red-pale:#3D1A1A;--blue:#7AB2F0;--blue-pale:#162A40;--border:rgba(230,236,232,.12);
+  --shadow:0 2px 12px rgba(0,0,0,.4);--login-bg:#050807;--on:#06140E}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+html{font-size:22px;-webkit-text-size-adjust:100%}
+body{font-family:'Zen Kaku Gothic New',system-ui,sans-serif;background:var(--paper);color:var(--ink);min-height:100vh;overflow-x:clip;line-height:1.55}
+.mono,.num{font-family:'DM Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.gut{padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+
+/* login */
+.login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--login-bg);padding:24px 16px}
+.lbox{background:var(--surface);border-radius:16px;padding:2rem 1.6rem;width:100%;max-width:380px;box-shadow:var(--shadow)}
+.brand{font-size:30px;font-weight:900;color:var(--green);letter-spacing:-.02em;line-height:1.15}
+.sub{font-size:18px;color:var(--ink3)}
+.ltabs{display:flex;gap:4px;margin:1.4rem 0 1.2rem;background:var(--paper);border-radius:var(--rs);padding:4px}
+.ltab{flex:1;padding:8px;border:0;border-radius:5px;background:transparent;font-weight:700;color:var(--ink3);cursor:pointer}
+.ltab.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.err{background:var(--red-pale);color:var(--red);font-size:19px;padding:8px 12px;border-radius:var(--rs);margin-top:10px}
+.hint{font-size:18px;color:var(--ink3);margin-top:10px}
+
+/* fields & buttons */
+.f{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.f label,.lab{font-size:18px;font-weight:700;color:var(--ink2)}
+input,select,textarea{padding:11px 13px;border:1.5px solid var(--border);border-radius:var(--rs);background:var(--paper);font-size:22px;outline:none;width:100%}
+input:focus,select:focus,textarea:focus{border-color:var(--green);background:var(--surface)}
+input[type=checkbox]{width:28px;height:28px;accent-color:var(--green)}
+.chk{display:flex;align-items:center;gap:8px;font-size:20px;margin-bottom:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 16px;border-radius:var(--rs);border:1.5px solid var(--border);background:var(--surface);font-weight:700;font-size:20px;cursor:pointer;white-space:nowrap;min-height:52px}
+.btn:hover{border-color:var(--ink3)}
+.btn.pri{background:var(--green);border-color:var(--green);color:var(--on)}
+.btn.pri:hover{background:var(--green2)}
+.btn.dan{color:var(--red);border-color:color-mix(in srgb,var(--red) 35%,transparent)}
+.btn.sm{padding:7px 14px;min-height:46px;font-size:19px}
+.btn.wide{width:100%}
+.btn:disabled{opacity:.35;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row.end{justify-content:flex-end}
+.sp{flex:1}
+
+/* shell */
+.top{position:sticky;top:0;z-index:20;background:var(--surface);border-bottom:1px solid var(--border);padding-top:env(safe-area-inset-top,0px)}
+.topin{display:flex;align-items:center;gap:12px;padding-block:10px;max-width:1180px;margin:0 auto}
+.topin .brand{font-size:24px}
+.who{font-size:19px;font-weight:700;padding:4px 10px;border-radius:20px;background:var(--green-pale);color:var(--green)}
+.who.adm{background:var(--blue-pale);color:var(--blue)}
+.sync{font-size:18px;color:var(--ink3);white-space:nowrap}
+.tabs{display:flex;gap:2px;overflow-x:auto;max-width:1180px;margin:0 auto;scrollbar-width:none}
+.tab{border:0;background:none;padding:10px 14px;font-weight:700;color:var(--ink3);border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap;position:relative}
+.tab.on{color:var(--green);border-bottom-color:var(--green)}
+.badge{display:inline-block;min-width:22px;padding:0 6px;border-radius:11px;background:var(--red);color:#fff;font-size:18px;line-height:22px;text-align:center;margin-left:4px}
+main{max-width:1180px;margin:0 auto;padding-block:20px 60px}
+h1{font-size:clamp(32px,6vw,44px);font-weight:900;letter-spacing:-.02em;line-height:1.1;margin-bottom:4px}
+h2{font-size:24px;font-weight:900;margin-bottom:10px}
+.lead{color:var(--ink2);font-size:20px;margin-bottom:18px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.g{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin-bottom:14px}
+.g>.card{margin:0}
+.g2{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+.stat .k{font-size:18px;font-weight:700;color:var(--ink3)}
+.stat .v{font-family:'DM Mono',monospace;font-size:40px;font-weight:500;line-height:1.2;white-space:nowrap}
+.stat .v small{font-size:20px;color:var(--ink3);margin-left:2px}
+.stat .d{font-size:18px;color:var(--ink2);margin-top:2px}
+.stat.warn{border-color:var(--amber);background:var(--amber-pale)}
+.stat.danger{border-color:var(--red);background:var(--red-pale)}
+.pill{display:inline-block;line-height:1.5;font-size:18px;font-weight:700;padding:2px 9px;border-radius:20px;white-space:nowrap;background:var(--paper2);color:var(--ink2)}
+.p-work{background:var(--green-pale);color:var(--green)}
+.p-break{background:var(--amber-pale);color:var(--amber)}
+.p-done{background:var(--blue-pale);color:var(--blue)}
+.p-leave{background:#EDE8F8;color:#5B4B8A}
+.p-red{background:var(--red-pale);color:var(--red)}
+.p-amber{background:var(--amber-pale);color:var(--amber)}
+.p-ok{background:var(--green-pale);color:var(--green)}
+.muted{color:var(--ink3);font-size:19px}
+.empty{color:var(--ink3);font-size:20px;padding:12px 0}
+
+/* tables */
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:20px}
+th{font-size:18px;font-weight:700;color:var(--ink3);text-align:left;padding:8px 8px;border-bottom:1.5px solid var(--border);white-space:nowrap}
+td{padding:8px 8px;border-bottom:1px solid var(--border);vertical-align:middle}
+td.n,th.n{text-align:right;font-family:'DM Mono',monospace;white-space:nowrap}
+tr.click{cursor:pointer}
+tr.click:hover td,tr.sel td{background:var(--green-pale)}
+tr.wkend td:first-child{color:var(--red)}
+@media(max-width:600px){
+  table{font-size:19px}th,td{padding:6px 4px}
+  .stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--border)}
+  .stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 4px;text-align:right}
+  .stack td::before{content:attr(data-l);font-size:18px;color:var(--ink3);font-family:'Zen Kaku Gothic New',sans-serif;text-align:left}
+  .stack td.n{font-family:'DM Mono',monospace}
+}
+
+/* punch */
+.punch{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;align-items:start}
+.clockcard{background:var(--ink);color:var(--paper);border-radius:14px;padding:22px 20px 20px;border:0}
+:root[data-theme=dark] .clockcard{background:#0A100D;border:1px solid var(--border)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .clockcard{background:#0A100D;border:1px solid var(--border)}}
+.cdate{font-size:22px;opacity:.75}
+.clock{font-family:'DM Mono',monospace;font-size:clamp(56px,11vw,88px);line-height:1;letter-spacing:-.03em;margin:6px 0 12px}
+.clockcard .pill{font-size:19px;padding:4px 12px}
+.pbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.pb{border:0;border-radius:14px;padding:20px 10px;font-size:26px;font-weight:900;cursor:pointer;color:#fff;min-height:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;transition:transform .08s}
+.pb small{font-size:18px;font-weight:500;opacity:.85}
+.pb:active{transform:scale(.97)}
+.pb:disabled{opacity:.18;cursor:not-allowed}
+.pb.in{background:#1A7A56}.pb.bs{background:#B8731A}.pb.be{background:#1A5CA0}.pb.out{background:#E9E6DE;color:#0F1612}
+.tl{list-style:none}
+.tl li{display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px dashed var(--border)}
+.tl li:last-child{border:0}
+.tl .t{font-family:'DM Mono',monospace;font-size:26px;min-width:6.2em;white-space:nowrap}
+.bar{height:10px;background:var(--paper2);border-radius:5px;overflow:hidden;margin:8px 0 4px}
+.bar i{display:block;height:100%;background:var(--green);border-radius:5px}
+.bar.warn i{background:var(--amber)}.bar.danger i{background:var(--red)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.chip{border:1.5px solid var(--border);background:var(--surface);border-radius:20px;padding:6px 13px;font-size:19px;font-weight:700;cursor:pointer}
+.chip.on{background:var(--green);border-color:var(--green);color:var(--on)}
+.pnav{display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.pnav .lbl{font-weight:700;font-size:22px}
+.big{font-family:'DM Mono',monospace;font-size:72px;line-height:1;font-weight:500}
+.big small{font-size:26px;margin-left:4px;color:var(--ink3)}
+.alert{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--rs);margin-bottom:8px;font-size:20px;background:var(--amber-pale)}
+.alert.danger{background:var(--red-pale)}
+.alert b{white-space:nowrap}
+
+/* modal */
+.mwrap{position:fixed;inset:0;background:rgba(10,15,12,.55);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:16px}
+.mbox{background:var(--surface);border-radius:14px;width:100%;max-width:480px;max-height:88vh;overflow:auto;padding:20px;padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
+@media(min-width:601px){.mwrap{align-items:center}}
+.brk{display:grid;grid-template-columns:1fr auto 1fr auto;gap:6px;align-items:center;margin-bottom:6px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:10px 18px;border-radius:24px;font-size:20px;font-weight:700;z-index:60;box-shadow:var(--shadow)}
+.demo{background:var(--amber-pale);color:var(--amber);font-size:18px;font-weight:700;text-align:center;padding:5px 12px}
+
+@media(max-width:900px){.punch,.g2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.sync{display:none}.topin .brand{display:none}.who{font-size:22px;white-space:nowrap}.big{font-size:60px}.demo{font-size:16px}}
+@media print{.top,.tabs,.btn,.demo{display:none!important}body{background:#fff}.card{border:0}}
+</style>
+</head>
+<body>
+
+<div id="demo-bar" class="demo">デモモード：この端末だけに保存されます（サンプルデータ入り）。本番は Firebase 設定を入れてください。</div>
+
+<!-- LOGIN -->
+<div class="login" id="login">
+  <div class="lbox">
+    <div class="brand">正社員<br>勤怠・有給管理</div>
+    <div class="sub">木屋町御池個室店 / 烏丸三条個室店</div>
+    <div class="ltabs">
+      <button class="ltab on" data-act="ltab" data-t="staff">社員</button>
+      <button class="ltab" data-act="ltab" data-t="admin">管理者</button>
+    </div>
+    <form id="lf-staff" data-form="loginStaff">
+      <div class="f"><label for="l-emp">名前</label><select id="l-emp" name="emp"><option value="e1">横井　生哉（木屋町御池）</option><option value="e2">小西　伸一（烏丸三条）</option><option value="e3">中村 大輔（木屋町御池）</option></select></div>
+      <div class="f"><label for="l-pin">PIN（4〜6桁）</label><input id="l-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>
+      <label class="chk"><input type="checkbox" name="keep" checked="">この端末でログインしたままにする</label>
+      <button class="btn pri wide">ログイン</button>
+    </form>
+    <form id="lf-admin" data-form="loginAdmin" hidden="">
+      <div class="f"><label for="l-pw">管理者パスワード</label><input id="l-pw" name="pw" type="password" autocomplete="current-password"></div>
+      <button class="btn pri wide">管理者としてログイン</button>
+      <div class="hint">初期パスワード：admin1234（ログイン後に「社員・設定」で変更）</div>
+    </form>
+    <div class="err" id="l-err" hidden=""></div>
+    <div class="hint" id="l-demo">デモ用PIN：山田 1111／佐藤 2222／中村 3333</div>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app" hidden="">
+  <header class="top">
+    <div class="topin gut">
+      <div class="brand">正社員 勤怠・有給</div>
+      <span class="who adm" id="who"></span>
+      <span class="sp"></span>
+      <span class="sync" id="sync"></span>
+      <button class="btn sm" data-act="logout">ログアウト</button>
+    </div>
+    <nav class="tabs gut" id="tabs"></nav>
+  </header>
+  <main class="gut" id="main"></main>
+</div>
+
+<div class="mwrap" id="modal" hidden=""><div class="mbox" id="mbox"></div></div>
+<div class="toast" id="toast" hidden=""></div>
+
+<script>
+{
+/* ════════ 設定 ════════
+   本番運用：シフト給与管理アプリと同じ Firebase プロジェクトの firebaseConfig を貼り付けてください。
+   データはアルバイトとは別の場所（seishain/ 以下）に保存されます。
+   null のままだと「デモモード」（この端末のブラウザにだけ保存）で動きます。 */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyArd5epMsBzX5QbTJo1h--QwETxVsP5bxA",
+  authDomain: "arubaito-kanri.firebaseapp.com",
+  databaseURL: "https://arubaito-kanri-default-rtdb.firebaseio.com",
+  projectId: "arubaito-kanri",
+  storageBucket: "arubaito-kanri.firebasestorage.app",
+  messagingSenderId: "88259781094",
+  appId: "1:88259781094:web:c503459cf7b7ce9e5db627"
+};
+const DB_ROOT = 'seishain';
+const STORES = ['木屋町御池個室店','烏丸三条個室店','本部'];
+const GRANT_TABLE = [10,11,12,14,16,18,20];   // 労基法39条：6か月,1年6か月,…6年6か月以上
+const NIGHT = [[0,300],[1320,1740],[2760,3180]]; // 22:00〜翌5:00（分・勤務日0時起点）
+const DOW = ['日','月','火','水','木','金','土'];
+
+let DB = {}, me = null, tab = null, setPath = null, deferred = false, modalYes = null;
+const ui = {period:null, emp:null, lemp:null};
+const isDemo = !FIREBASE_CONFIG;
+
+/* ── utils ── */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const parseD = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const today = () => ymd(new Date());
+const addDays = (s,n) => { const d = parseD(s); d.setDate(d.getDate()+n); return ymd(d); };
+const addMonths = (s,n) => { const d = parseD(s), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth()+n); const last = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate(); d.setDate(Math.min(day,last)); return ymd(d); };
+const diffDays = (a,b) => Math.round((parseD(b)-parseD(a))/864e5);
+const md = s => { const d = parseD(s); return `${d.getMonth()+1}/${d.getDate()}（${DOW[d.getDay()]}）`; };
+const ymdJ = s => { if(!s) return '—'; const d = parseD(s); return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`; };
+const hm = m => m == null ? '—' : `${m >= 1440 ? '翌' : ''}${pad(Math.floor(m%1440/60))}:${pad(m%60)}`;
+const tval = m => m == null ? '' : `${pad(Math.floor(m%1440/60))}:${pad(m%60)}`;
+const dur = m => !m ? '—' : `${Math.floor(m/60)}:${pad(Math.round(m%60))}`;
+const hrs = m => (Math.round((m||0)/60*100)/100).toFixed(2);
+const pmin = t => { if(!t) return null; const [h,m] = t.split(':').map(Number); return h*60+m; };
+const dayStr = n => (Math.round(n*10)/10).toString().replace(/\.0$/,'');
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2,5);
+async function hash(s){ const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(DB_ROOT+':'+s)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+function toast(t){ const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(()=>el.hidden = true, 2200); }
+function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }
+function lsSet(k,v){ try{ v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+
+/* ── data access ── */
+const S = () => DB.settings || {};
+const closing = () => +(S().closingDay ?? 20);
+const emps = () => Object.entries(DB.employees||{}).map(([id,e]) => ({id,...e})).sort((a,b) => (a.order??99)-(b.order??99) || String(a.hireDate).localeCompare(b.hireDate));
+const actEmps = () => emps().filter(e => !e.retired);
+const empById = id => { const e = (DB.employees||{})[id]; return e ? {id,...e} : null; };
+const att = id => (DB.attendance||{})[id] || {};
+const leaves = () => Object.entries(DB.leaves||{}).map(([id,l]) => ({id,...l}));
+const brks = r => Array.isArray(r?.breaks) ? r.breaks : Object.values(r?.breaks||{});
+
+/* ── 締め期間（既存アプリと同じ：締め日の翌日〜翌月締め日） ── */
+function periodOf(ds){ const c = closing(), d = parseD(ds); let y = d.getFullYear(), m = d.getMonth()+1;
+  if(c < 28 && d.getDate() <= c){ m--; if(!m){ m = 12; y--; } } return `${y}-${pad(m)}`; }
+function periodRange(key){ const [y,m] = key.split('-').map(Number), c = closing();
+  if(c >= 28) return [`${key}-01`, ymd(new Date(y, m, 0))];
+  return [`${key}-${pad(c+1)}`, ymd(new Date(y, m, c))]; }
+const shiftPeriod = (key,n) => { const [y,m] = key.split('-').map(Number); const d = new Date(y, m-1+n, 1); return `${d.getFullYear()}-${pad(d.getMonth()+1)}`; };
+const periodLabel = key => { const [a,b] = periodRange(key); return `${ymdJ(a)} 〜 ${ymdJ(b)}`; };
+
+/* ── 労働時間計算 ── */
+function segsOf(r, now){ const end = r.out ?? now; if(r.in == null || end == null) return [];
+  let segs = [[r.in, end]];
+  for(const b of brks(r)){ const s = b.s, e = b.e ?? now; if(s == null || e == null) continue;
+    segs = segs.flatMap(([a,z]) => (e <= a || s >= z) ? [[a,z]] : [...(s > a ? [[a,s]] : []), ...(e < z ? [[e,z]] : [])]); }
+  return segs; }
+function dayCalc(r, now){ if(!r || r.in == null || (r.out == null && now == null)) return null;
+  const segs = segsOf(r, now); const work = segs.reduce((t,[a,z]) => t+z-a, 0);
+  const brk = (r.out ?? now) - r.in - work;
+  const night = segs.reduce((t,[a,z]) => t + NIGHT.reduce((u,[p,q]) => u + Math.max(0, Math.min(z,q) - Math.max(a,p)), 0), 0);
+  const brkShort = (work > 480 && brk < 60) || (work > 360 && brk < 45);
+  return {work, brk, night, brkShort}; }
+/* 日8h超＝法定外残業、週40h超（日の8h以内部分の累計）＝週の法定外残業、休日労働は別枠 */
+function calcRange(emp, from, to){
+  const ws = +(S().weekStart ?? 0), sched = Math.round((emp.schedHours ?? 8)*60), a = att(emp.id), out = {};
+  const d0 = parseD(from); d0.setDate(d0.getDate() - ((d0.getDay()-ws+7)%7));
+  let cur = ymd(d0), cum = 0; const lim = today();
+  while(cur <= to){
+    if(parseD(cur).getDay() === ws) cum = 0;
+    const r = a[cur], c = dayCalc(r);
+    if(c){ let dOT = 0, wOT = 0, legalIn = 0, hol = 0;
+      if(r.hol) hol = c.work;
+      else { const base = Math.min(c.work, 480); dOT = c.work - base;
+        if(cum + base > 2400) wOT = cum + base - Math.max(cum, 2400);
+        cum += base; legalIn = Math.max(0, base - wOT - sched); }
+      if(cur >= from) out[cur] = {...c, dOT, wOT, ot: dOT+wOT, legalIn, hol, r};
+    } else if(r && r.in != null && cur >= from) out[cur] = {open: cur < lim, live: cur >= addDays(lim,-1), r};
+    cur = addDays(cur, 1);
+  }
+  return out; }
+function summarize(emp, key){
+  const [from,to] = periodRange(key), days = calcRange(emp, from, to);
+  const s = {days:0, work:0, ot:0, legalIn:0, night:0, hol:0, holDays:0, miss:0, brkShort:0, leave:0};
+  for(const v of Object.values(days)){
+    if(v.open){ s.miss++; continue; } if(v.work == null) continue;
+    s.days++; s.work += v.work; s.ot += v.ot; s.legalIn += v.legalIn; s.night += v.night; s.hol += v.hol; if(v.hol) s.holDays++; if(v.brkShort) s.brkShort++; }
+  s.over60 = Math.max(0, s.ot - 3600);
+  s.leave = leaves().filter(l => l.emp === emp.id && l.status === 'approved' && l.date >= from && l.date <= to).reduce((t,l) => t + +l.amt, 0);
+  return {s, days, from, to}; }
+
+/* ── 有給計算：自動付与・古い付与分から消化（FIFO）・2年時効・年5日義務 ── */
+function leaveInfo(emp, asOf = today()){
+  const L = leaves().filter(l => l.emp === emp.id);
+  const appr = L.filter(l => l.status === 'approved').sort((a,b) => a.date.localeCompare(b.date) || (a.at||0)-(b.at||0)).map(l => ({...l}));
+  const horizon = appr.length && appr[appr.length-1].date > asOf ? appr[appr.length-1].date : asOf;
+  const auto = [];
+  if(emp.hireDate) for(let n = 0; n < 60; n++){
+    const date = addMonths(emp.hireDate, 6+12*n), std = GRANT_TABLE[Math.min(n,6)], ov = (emp.grantOv||{})[date];
+    auto.push({key:date, date, std, ov: ov ?? null, days: ov != null ? +ov : std, manual:false, usedBefore:0});
+    if(date > horizon && date > asOf) break; }
+  const okStart = g => !emp.leaveStart || g.date >= emp.leaveStart;
+  const manual = Object.entries(emp.manual||{}).map(([k,m]) => ({key:k, date:m.date, days:+m.days, usedBefore:+(m.usedBefore||0), note:m.note||'', manual:true}));
+  const grants = [...auto.filter(g => g.date <= horizon && okStart(g)), ...manual]
+    .sort((a,b) => a.date.localeCompare(b.date))
+    .map(g => ({...g, exp: addMonths(g.date, 24), rem: g.days - g.usedBefore, used: g.usedBefore, allocs: []}));
+  let shortage = 0;
+  for(const l of appr){ let need = +l.amt;
+    for(const g of grants){ if(need <= 0) break;
+      if(g.date <= l.date && l.date < g.exp && g.rem > 0){ const t = Math.min(g.rem, need); g.rem -= t; g.used += t; need -= t; g.allocs.push([l.date, t]); } }
+    l.short = need; shortage += need; }
+  const valid = grants.filter(g => g.date <= asOf && asOf < g.exp);
+  const avail = valid.reduce((t,g) => t + g.rem, 0);
+  const lapsed = grants.filter(g => g.exp <= asOf).reduce((t,g) => t + g.rem, 0);
+  const expSoon = valid.filter(g => g.rem > 0 && diffDays(asOf, g.exp) <= 90);
+  const taken = appr.filter(l => l.date <= asOf), future = appr.filter(l => l.date > asOf);
+  const pending = L.filter(l => l.status === 'pending');
+  const next = auto.find(g => g.date > asOf && okStart(g));
+  const obl = grants.filter(g => g.days >= 10 && g.date <= asOf).map(g => {
+    const end = addMonths(g.date, 12), deadline = addDays(end, -1);
+    const inWin = appr.filter(l => l.date >= g.date && l.date < end);
+    const done = (g.manual ? g.usedBefore : 0) + inWin.filter(l => l.date <= asOf).reduce((t,l) => t + +l.amt, 0);
+    const sched = inWin.filter(l => l.date > asOf).reduce((t,l) => t + +l.amt, 0);
+    const left = diffDays(asOf, deadline);
+    const st = done + sched >= 5 ? 'ok' : deadline < asOf ? 'miss' : left <= 90 ? 'danger' : 'warn';
+    return {g, start:g.date, deadline, done, sched, left, st, current: g.date <= asOf && asOf < end}; });
+  /* 年度別（付与日から1年ごと）：付与・繰越・取得・時効・残 */
+  const remOf = (g, X) => g.days - g.usedBefore - g.allocs.filter(a => a[0] <= X).reduce((t,a) => t + a[1], 0);
+  const years = grants.filter(g => g.date <= asOf).map(g => {
+    const end = addMonths(g.date, 12), last = addDays(end, -1), cur = asOf < end;
+    const carry = grants.filter(h => h !== g && h.date < g.date && g.date < h.exp).reduce((t,h) => t + remOf(h, addDays(g.date,-1)), 0);
+    const inWin = appr.filter(l => l.date >= g.date && l.date < end);
+    const taken = (g.manual ? g.usedBefore : 0) + inWin.filter(l => l.date <= asOf).reduce((t,l) => t + +l.amt, 0);
+    const sched = inWin.filter(l => l.date > asOf).reduce((t,l) => t + +l.amt, 0);
+    const lapse = grants.filter(h => h.exp > g.date && h.exp <= end && h.exp <= asOf).reduce((t,h) => t + Math.max(0, remOf(h, addDays(h.exp,-1))), 0);
+    const endX = cur ? asOf : last;
+    const bal = grants.filter(h => h.date <= endX && endX < h.exp).reduce((t,h) => t + remOf(h, endX), 0);
+    const ob = obl.find(o => o.start === g.date);
+    return {start: g.date, last, cur, granted: g.days, manual: g.manual, carry, taken, sched, lapse, bal, ob};
+  }).reverse();
+  return {grants, avail, lapsed, expSoon, taken, future, pending, next, obl, cur: obl.find(o => o.current) || null, shortage, appr, years,
+    sum: a => a.reduce((t,l) => t + +l.amt, 0)}; }
+function yearTable(li){
+  if(!li.years.length) return '<div class="empty">まだ付与がありません（入社6か月で初回付与）</div>';
+  const OB = {ok:['達成','p-ok'], miss:['未達成','p-red'], warn:['進行中','p-amber'], danger:['期限間近','p-red']};
+  return `<div class="scroll"><table class="stack"><thead><tr><th>年度（付与日〜）</th><th class="n">付与</th><th class="n">繰越</th><th class="n">消化</th><th class="n">時効</th><th class="n">残</th><th>年5日</th></tr></thead><tbody>
+  ${li.years.map(y => `<tr${y.cur ? ' class="sel"' : ''}><td data-l="年度" style="white-space:nowrap">${ymdJ(y.start)}〜${ymdJ(y.last)}${y.cur ? ' <span class="pill p-work">今年度</span>' : ''}${y.manual ? ' <span class="pill p-leave">移行</span>' : ''}</td>
+    <td class="n" data-l="付与">${dayStr(y.granted)}日</td><td class="n" data-l="繰越">${dayStr(y.carry)}日</td>
+    <td class="n" data-l="消化"><b>${dayStr(y.taken)}日</b>${y.sched ? `<div class="muted">＋予定${dayStr(y.sched)}</div>` : ''}</td>
+    <td class="n" data-l="時効">${y.lapse ? dayStr(y.lapse) + '日' : '—'}</td>
+    <td class="n" data-l="${y.cur ? '現在の残' : '年度末の残'}">${dayStr(y.bal)}日</td>
+    <td data-l="年5日">${y.ob ? `<span class="pill ${OB[y.ob.st][1]}">${OB[y.ob.st][0]}</span>` : '<span class="muted">対象外</span>'}</td></tr>`).join('')}
+  </tbody></table></div>
+  <div class="muted" style="margin-top:6px">年度は付与日（基準日）から1年。消化は半休を0.5日で数えます。${li.years.some(y => y.cur) ? '今年度の残は現在の値です。' : ''}</div>`; }
+const leaveLabel = l => l.amt == 1 ? '全日' : l.half === 'pm' ? '午後半休' : '午前半休';
+const leaveToday = (id, d = today()) => leaves().find(l => l.emp === id && l.date === d && l.status === 'approved');
+
+/* ── 打刻状態 ── */
+const nowRel = date => Math.floor((Date.now() - parseD(date).getTime())/60000);
+function openDate(id){ const a = att(id), t = today(), y = addDays(t,-1);
+  if(a[t] && a[t].in != null && a[t].out == null) return t;
+  if(a[y] && a[y].in != null && a[y].out == null && nowRel(y) < 1440+600) return y;   // 翌10時までは前日の勤務として退勤できる
+  return null; }
+function punchState(id){
+  const od = openDate(id);
+  if(od){ const r = att(id)[od]; return {st: brks(r).some(b => b.e == null) ? 'break' : 'work', date: od, r}; }
+  const r = att(id)[today()];
+  if(r && r.out != null) return {st:'done', date: today(), r};
+  return {st:'off', date: today(), r: null}; }
+const ST = {off:['未出勤',''], work:['勤務中','p-work'], break:['休憩中','p-break'], done:['退勤済','p-done']};
+
+/* ════════ storage ════════ */
+function loadScript(src){ return new Promise((res,rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+async function initStore(){
+  if(!isDemo){
+    const V = '10.12.2';
+    await loadScript(`https://www.gstatic.com/firebasejs/${V}/firebase-app-compat.js`);
+    await loadScript(`https://www.gstatic.com/firebasejs/${V}/firebase-database-compat.js`);
+    firebase.initializeApp(FIREBASE_CONFIG);
+    const db = firebase.database();
+    setPath = (p, v) => db.ref(`${DB_ROOT}/${p}`).set(v === undefined ? null : v).catch(e => toast('保存に失敗しました：' + e.message));
+    db.ref('.info/connected').on('value', s => { $('#sync').textContent = s.val() ? '● 同期中' : '○ 接続待ち'; });
+    await new Promise(res => db.ref(DB_ROOT).on('value', s => { DB = s.val() || {}; res(); onData(); }, e => { toast('読み込みエラー：' + e.message); res(); }));
+    return; }
+  $('#demo-bar').hidden = false; $('#l-demo').hidden = false; $('#sync').textContent = 'デモ（この端末のみ）';
+  DB = lsGet('seishain-demo') || await seed();
+  const save = () => lsSet('seishain-demo', DB);
+  save();
+  setPath = (p, v) => { const ks = p.split('/'); let o = DB;
+    for(const k of ks.slice(0,-1)){ if(typeof o[k] !== 'object' || o[k] === null) o[k] = {}; o = o[k]; }
+    const last = ks[ks.length-1]; if(v == null) delete o[last]; else o[last] = JSON.parse(JSON.stringify(v));
+    save(); onData(); return Promise.resolve(); };
+  window.addEventListener('storage', e => { if(e.key === 'seishain-demo'){ DB = lsGet('seishain-demo') || {}; onData(); } });
+}
+function onData(){
+  if(!me){ fillLogin(); return; }
+  const ae = document.activeElement;
+  if(ae && $('#main').contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)){ deferred = true; return; }
+  render(); }
+document.addEventListener('focusout', () => setTimeout(() => { if(deferred && !$('#main').contains(document.activeElement)){ deferred = false; render(); } }, 50));
+
+/* ── デモデータ ── */
+async function seed(){
+  const t = today(), db = {settings:{closingDay:20, weekStart:0, otAlert:45}, employees:{}, attendance:{}, leaves:{}};
+  const E = [
+    {id:'e1', name:'山田 健太', store:STORES[0], hireDate:'2021-04-01', schedHours:8, pin:'1111', off:[2,3], leaveStart:'2025-10-01'},
+    {id:'e2', name:'佐藤 美咲', store:STORES[1], hireDate:'2025-10-01', schedHours:8, pin:'2222', off:[1,4]},
+    {id:'e3', name:'中村 大輔', store:STORES[0], hireDate:'2019-07-16', schedHours:7.5, pin:'3333', off:[0,3], leaveStart:'2026-01-01',
+      manual:{m1:{date:'2025-01-16', days:18, usedBefore:9, note:'管理開始前の付与分（移行）'}}}];
+  let s = 11; const rnd = () => (s = s*16807 % 2147483647) / 2147483647;
+  for(const [i,e] of E.entries()){
+    const {pin, off, id, ...rest} = e; db.employees[id] = {...rest, order:i, pinHash: await hash(pin)};
+    const a = {};
+    for(let k = 50; k >= 1; k--){
+      const d = addDays(t,-k), dw = parseD(d).getDay(); if(off.includes(dw)) continue;
+      const late = rnd() < .45; let r;
+      if(late){ const inM = 900 + Math.round(rnd()*2)*15, bs = 1080 + Math.round(rnd()*2)*15;
+        r = {in:inM, out: 1410 + Math.round(rnd()*7)*15, breaks:[{s:bs, e:bs+30}]}; }
+      else { const inM = 600 + Math.round(rnd()*3)*15, bs = 870 + Math.round(rnd()*4)*15;
+        r = {in:inM, out: 1200 + Math.round(rnd()*7)*15, breaks:[{s:bs, e:bs+60}]}; }
+      if(rnd() < .06) r.breaks = [];
+      a[d] = r; }
+    db.attendance[id] = a; }
+  db.attendance.e1[addDays(t,-12)] = {in:600, out:1080, breaks:[{s:840,e:900}], hol:true, note:'棚卸し応援（休日出勤）'};
+  db.attendance.e3[addDays(t,-3)] = {in:615, breaks:[{s:900,e:960}], note:''};
+  const nm = (new Date()).getHours()*60 + (new Date()).getMinutes();
+  if(nm >= 640 && ![2,3].includes(new Date().getDay())) db.attendance.e1[t] = {in:630, breaks: nm >= 900 ? [{s:870,e:930}] : []};
+  const L = [
+    ['e1','2025-11-05',1],['e1','2026-01-14',1],['e1','2026-03-11',1],['e1','2026-05-08',1],['e1','2026-08-20',1],
+    ['e1','2026-10-14',1],['e1','2026-11-11',.5,'am'],
+    ['e2','2026-08-14',1],
+    ['e3','2026-02-10',1],['e3','2026-04-22',1],['e3','2026-07-01',1]];
+  L.forEach(([emp,date,amt,half],i) => db.leaves['l'+i] = {emp, date, amt, half: half||'', status:'approved', reason:'', at: Date.parse(date)-864e6, by:'demo'});
+  db.leaves.p1 = {emp:'e1', date: addDays(t,9), amt:1, half:'', status:'pending', reason:'家族の用事', at: Date.now()-36e5};
+  db.leaves.p2 = {emp:'e2', date: addDays(t,4), amt:.5, half:'pm', status:'pending', reason:'通院', at: Date.now()-72e5};
+  return db; }
+
+/* ════════ login ════════ */
+function fillLogin(){
+  const sel = $('#l-emp'), cur = sel.value;
+  const list = actEmps();
+  sel.innerHTML = list.length ? list.map(e => `<option value="${esc(e.id)}">${esc(e.name)}（${esc((e.store||'').replace('個室店',''))}）</option>`).join('') : '<option value="">（社員が未登録です。管理者で登録してください）</option>';
+  if(cur) sel.value = cur; }
+function showErr(t){ const el = $('#l-err'); el.textContent = t; el.hidden = !t; }
+function enter(m, keep){
+  me = m; if(keep) lsSet('seishain-me', m);
+  $('#login').hidden = true; $('#app').hidden = false;
+  tab = me.role === 'admin' ? 'home' : 'punch';
+  ui.period = periodOf(today()); render(); }
+
+/* ════════ render ════════ */
+function render(){
+  if(!me) return;
+  if(me.role === 'staff' && !empById(me.id)){ logout(); return; }
+  const who = $('#who');
+  who.textContent = me.role === 'admin' ? '管理者' : empById(me.id).name;
+  who.className = 'who' + (me.role === 'admin' ? ' adm' : '');
+  const pend = leaves().filter(l => l.status === 'pending').length;
+  const T = me.role === 'admin'
+    ? [['home','ホーム'],['att','勤怠'],['leave','有給'],['req','申請' + (pend ? `<span class="badge">${pend}</span>` : '')],['set','社員・設定']]
+    : [['punch','打刻'],['att','勤怠'],['leave','有給']];
+  $('#tabs').innerHTML = T.map(([k,l]) => `<button class="tab${tab === k ? ' on' : ''}" data-act="tab" data-t="${k}">${l}</button>`).join('');
+  const V = me.role === 'admin' ? {home:A_home, att:A_att, leave:A_leave, req:A_req, set:A_set} : {punch:E_punch, att:E_att, leave:E_leave};
+  $('#main').innerHTML = V[tab]();
+  tick(); }
+
+function tick(){
+  const c = $('#clk'); if(!c) return;
+  const n = new Date(); c.textContent = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  $('#clk-date').textContent = `${n.getFullYear()}年${n.getMonth()+1}月${n.getDate()}日（${DOW[n.getDay()]}）`;
+  const lw = $('#livework'); if(lw){ const p = punchState(me.id); const c2 = p.r ? dayCalc(p.r, p.st === 'done' ? null : nowRel(p.date)) : null; lw.textContent = c2 ? dur(c2.work) : '0:00'; } }
+setInterval(tick, 10000);
+
+/* ── 社員：打刻 ── */
+function E_punch(){
+  const e = empById(me.id), p = punchState(me.id), r = p.r, li = leaveInfo(e), lt = leaveToday(e.id);
+  const [lbl, cls] = ST[p.st];
+  const tl = [];
+  if(r){ tl.push(['出勤', hm(r.in)]);
+    brks(r).forEach((b,i) => tl.push([`休憩${brks(r).length > 1 ? i+1 : ''}`, `${hm(b.s)}–${b.e != null ? hm(b.e) : ''}`]));
+    tl.push(['退勤', r.out != null ? hm(r.out) : '—']); }
+  const c = r ? dayCalc(r, p.st === 'done' ? null : nowRel(p.date)) : null;
+  const {s} = summarize(e, periodOf(today())), alertH = +(S().otAlert ?? 45);
+  return `
+  <div class="punch">
+    <div class="card clockcard">
+      <div class="cdate" id="clk-date"></div>
+      <div class="clock" id="clk">--:--</div>
+      <span class="pill ${cls}">${lbl}</span> ${lt ? `<span class="pill p-leave">本日 有給（${leaveLabel(lt)}）</span>` : ''}
+      ${p.date !== today() ? `<div class="muted" style="color:#B7C4BC;margin-top:6px">${md(p.date)} からの勤務を継続中</div>` : ''}
+      <div class="pbtns">
+        <button class="pb in" data-act="punch" data-k="in" ${p.st === 'off' ? '' : 'disabled'}>出勤<small>勤務開始</small></button>
+        <button class="pb out" data-act="punch" data-k="out" ${p.st === 'work' || p.st === 'break' ? '' : 'disabled'}>退勤<small>勤務終了</small></button>
+        <button class="pb bs" data-act="punch" data-k="bs" ${p.st === 'work' ? '' : 'disabled'}>休憩開始<small>休憩に入る</small></button>
+        <button class="pb be" data-act="punch" data-k="be" ${p.st === 'break' ? '' : 'disabled'}>休憩終了<small>勤務に戻る</small></button>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="row"><h2 style="margin:0">今日の記録</h2><span class="sp"></span><span class="muted">実働</span><b class="num" id="livework" style="font-size:28px">${c ? dur(c.work) : '0:00'}</b></div>
+        ${tl.length ? `<ul class="tl" style="margin-top:8px">${tl.map(([k,v]) => `<li><span class="t">${v}</span><span>${k}</span></li>`).join('')}</ul>` : '<div class="empty">まだ打刻がありません。出勤ボタンを押してください。</div>'}
+        ${c && c.brkShort ? '<div class="alert danger" style="margin-top:8px">休憩が法定より短くなっています（6時間超は45分、8時間超は60分以上）。</div>' : ''}
+      </div>
+      <div class="g">
+        <div class="card stat" data-act="tab" data-t="leave" style="cursor:pointer"><div class="k">有給 残日数</div><div class="v">${dayStr(li.avail)}<small>日</small></div><div class="d">${li.next ? `次回 ${ymdJ(li.next.date)} に${li.next.days}日付与` : ''}</div></div>
+        <div class="card stat ${s.ot >= alertH*60 ? 'danger' : s.ot >= alertH*60*.8 ? 'warn' : ''}"><div class="k">今月の時間外</div><div class="v">${dur(s.ot) === '—' ? '0:00' : dur(s.ot)}</div><div class="d">${periodLabel(periodOf(today()))}</div></div>
+      </div>
+      ${s.miss ? `<div class="alert danger">退勤の打刻漏れが ${s.miss} 日あります。管理者に修正を依頼してください。</div>` : ''}
+    </div>
+  </div>`; }
+
+/* ── 勤怠テーブル（共通） ── */
+function dayTable(e, sum, admin){
+  const rows = [];
+  for(let d = sum.from; d <= sum.to && d <= today(); d = addDays(d,1)){
+    const v = sum.days[d], lv = leaves().find(l => l.emp === e.id && l.date === d && l.status === 'approved');
+    if(!v && !lv && !admin) continue;
+    const dw = parseD(d).getDay(), r = v?.r;
+    const tags = [v?.hol ? '<span class="pill p-amber">休日労働</span>' : '', v?.brkShort ? '<span class="pill p-red">休憩不足</span>' : '',
+      v?.open ? '<span class="pill p-red">退勤漏れ</span>' : '', v?.live && !v?.open ? '<span class="pill p-work">勤務中</span>' : '',
+      lv ? `<span class="pill p-leave">有給${lv.amt == 1 ? '' : '半'}</span>` : '', r?.note ? `<span class="muted">${esc(r.note)}</span>` : ''].join(' ');
+    rows.push(`<tr class="${dw === 0 || dw === 6 ? 'wkend' : ''}">
+      <td data-l="日付" style="white-space:nowrap">${md(d)}</td>
+      <td class="n" data-l="出勤">${r ? hm(r.in) : ''}</td><td class="n" data-l="退勤">${r ? hm(r.out) : ''}</td>
+      <td class="n" data-l="休憩">${v?.brk != null ? dur(v.brk) : ''}</td><td class="n" data-l="実働">${v?.work != null ? dur(v.work) : ''}</td>
+      <td class="n" data-l="時間外">${v?.ot ? dur(v.ot) : ''}</td><td class="n" data-l="深夜">${v?.night ? dur(v.night) : ''}</td>
+      <td data-l="備考">${tags}</td>
+      ${admin ? `<td data-l=""><button class="btn sm" data-act="editDay" data-e="${esc(e.id)}" data-d="${d}">${r ? '修正' : '追加'}</button></td>` : ''}</tr>`); }
+  return `<div class="scroll"><table class="stack"><thead><tr><th>日付</th><th class="n">出勤</th><th class="n">退勤</th><th class="n">休憩</th><th class="n">実働</th><th class="n">時間外</th><th class="n">深夜</th><th>備考</th>${admin ? '<th></th>' : ''}</tr></thead>
+    <tbody>${rows.join('') || '<tr><td colspan="9" class="empty">この期間の記録はありません</td></tr>'}</tbody></table></div>`; }
+function statCards(s){
+  const alertH = +(S().otAlert ?? 45);
+  return `<div class="g">
+    <div class="card stat"><div class="k">出勤日数</div><div class="v">${s.days}<small>日</small></div><div class="d">有給 ${dayStr(s.leave)}日${s.holDays ? `・休日労働 ${s.holDays}日` : ''}</div></div>
+    <div class="card stat"><div class="k">実働時間</div><div class="v">${dur(s.work)}</div><div class="d">法内残業 ${dur(s.legalIn)}</div></div>
+    <div class="card stat ${s.ot >= alertH*60 ? 'danger' : s.ot >= alertH*60*.8 ? 'warn' : ''}"><div class="k">時間外（法定外）</div><div class="v">${dur(s.ot)}</div><div class="d">${s.over60 ? `うち60時間超 ${dur(s.over60)}` : `月${alertH}時間で警告`}</div></div>
+    <div class="card stat"><div class="k">深夜（22〜5時）</div><div class="v">${dur(s.night)}</div><div class="d">${s.hol ? `休日労働 ${dur(s.hol)}` : '　'}</div></div>
+  </div>`; }
+const pnav = () => `<div class="pnav"><button class="btn sm" data-act="per" data-n="-1">‹ 前月</button><span class="lbl">${periodLabel(ui.period)}</span><button class="btn sm" data-act="per" data-n="1">次月 ›</button>${ui.period !== periodOf(today()) ? '<button class="btn sm" data-act="per" data-n="0">今月</button>' : ''}</div>`;
+
+function E_att(){
+  const e = empById(me.id), sum = summarize(e, ui.period);
+  return `<h1>勤怠</h1><p class="lead">打刻の修正は管理者に依頼してください。</p>${pnav()}${statCards(sum.s)}<div class="card">${dayTable(e, sum, false)}</div>`; }
+
+/* ── 有給（共通パーツ） ── */
+function oblCard(li, admin){
+  const o = li.cur;
+  if(!o) return `<div class="card"><h2>年5日の取得義務</h2><div class="muted">10日以上の付与を受けると、付与日から1年以内に5日以上の取得が必要になります。${li.next ? `初回の対象：${ymdJ(li.next.date)} 付与分から。` : ''}</div></div>`;
+  const tot = o.done + o.sched, pct = Math.min(100, tot/5*100);
+  const msg = o.st === 'ok' ? '達成見込みです' : `あと ${dayStr(5 - tot)} 日の取得が必要です（期限まで ${o.left} 日）`;
+  return `<div class="card ${o.st === 'danger' ? 'stat danger' : o.st === 'warn' ? '' : ''}">
+    <div class="row"><h2 style="margin:0">年5日の取得義務</h2><span class="sp"></span><span class="pill ${o.st === 'ok' ? 'p-ok' : o.st === 'danger' ? 'p-red' : 'p-amber'}">${o.st === 'ok' ? '達成' : o.st === 'danger' ? '期限間近' : '取得促進'}</span></div>
+    <div class="bar ${o.st === 'ok' ? '' : o.st}"><i style="width:${pct}%"></i></div>
+    <div class="row"><b class="num">${dayStr(o.done)}日取得</b>${o.sched ? `<span class="muted">＋予定 ${dayStr(o.sched)}日</span>` : ''}<span class="sp"></span><span class="muted">対象期間 ${ymdJ(o.start)}〜${ymdJ(o.deadline)}</span></div>
+    <div style="margin-top:6px;font-size:20px">${msg}</div>
+    ${admin && o.st !== 'ok' ? '<div class="muted" style="margin-top:4px">取得が進まない場合は、本人の希望を聞いたうえで会社から時季を指定して取得させます（下の「有給を登録」から入力できます）。</div>' : ''}
+  </div>`; }
+function leaveList(list, admin){
+  if(!list.length) return '<div class="empty">記録はありません</div>';
+  const SL = {approved:['承認済','p-ok'], pending:['承認待ち','p-amber'], rejected:['却下','p-red'], cancelled:['取消','']};
+  return `<div class="scroll"><table class="stack"><thead><tr>${admin ? '<th>社員</th>' : ''}<th>取得日</th><th>区分</th><th class="n">日数</th><th>状態</th><th>理由</th><th></th></tr></thead><tbody>
+    ${list.map(l => { const [t,c] = SL[l.status] || [l.status,''];
+      const btns = admin
+        ? (l.status === 'pending' ? `<button class="btn sm pri" data-act="lapprove" data-id="${esc(l.id)}">承認</button> <button class="btn sm dan" data-act="lreject" data-id="${esc(l.id)}">却下</button>`
+          : l.status === 'approved' ? `<button class="btn sm" data-act="lcancel" data-id="${esc(l.id)}">取消</button>` : '')
+        : (l.status === 'pending' ? `<button class="btn sm" data-act="lwithdraw" data-id="${esc(l.id)}">申請取下げ</button>` : '');
+      return `<tr>${admin ? `<td data-l="社員" style="white-space:nowrap">${esc(empById(l.emp)?.name || '—')}</td>` : ''}<td data-l="取得日" style="white-space:nowrap">${ymdJ(l.date)}（${DOW[parseD(l.date).getDay()]}）</td><td data-l="区分">${leaveLabel(l)}</td><td class="n" data-l="日数">${dayStr(+l.amt)}</td>
+        <td data-l="状態"><span class="pill ${c}">${t}</span>${l.short > 0 ? ' <span class="pill p-red">残不足</span>' : ''}${l.by === 'admin' ? ' <span class="muted">会社登録</span>' : ''}</td><td data-l="理由">${esc(l.reason)}</td><td data-l="">${btns}</td></tr>`; }).join('')}
+  </tbody></table></div>`; }
+function leaveForm(empId, admin){
+  return `<form class="card" data-form="${admin ? 'leaveAdmin' : 'leaveReq'}">
+    <h2>${admin ? '有給を登録（承認済として記録）' : '有給を申請'}</h2>
+    <input type="hidden" name="emp" value="${esc(empId)}">
+    <div class="g2"><div class="f"><label for="lf-d">取得日</label><input id="lf-d" type="date" name="from" required min="${admin ? '' : today()}"></div>
+    <div class="f"><label for="lf-to">終了日（連続取得のとき）</label><input id="lf-to" type="date" name="to"></div></div>
+    <div class="f"><label for="lf-k">区分</label><select id="lf-k" name="kind"><option value="full">全日（1日）</option><option value="am">午前半休（0.5日）</option><option value="pm">午後半休（0.5日）</option></select></div>
+    <div class="f"><label for="lf-r">${admin ? 'メモ（時季指定・計画付与など）' : '理由（任意）'}</label><input id="lf-r" name="reason" maxlength="60"></div>
+    <button class="btn pri">${admin ? '登録する' : '申請する'}</button>
+  </form>`; }
+
+function E_leave(){
+  const e = empById(me.id), li = leaveInfo(e);
+  const mine = leaves().filter(l => l.emp === e.id).sort((a,b) => b.date.localeCompare(a.date)).map(l => ({...l, short: (li.appr.find(x => x.id === l.id) || {}).short}));
+  return `<h1>有給休暇</h1><p class="lead">入社日 ${ymdJ(e.hireDate)}・付与から2年で時効になり、古い付与分から使われます。</p>
+  <div class="g2">
+    <div>
+      <div class="card"><div class="k muted" style="font-weight:700">使える残日数</div><div class="big">${dayStr(li.avail)}<small>日</small></div>
+        <div class="row" style="margin-top:8px">${li.pending.length ? `<span class="pill p-amber">申請中 ${dayStr(li.sum(li.pending))}日</span>` : ''}${li.future.length ? `<span class="pill p-leave">取得予定 ${dayStr(li.sum(li.future))}日（差引済）</span>` : ''}</div>
+        <div class="muted" style="margin-top:8px">${li.next ? `次回付与：${ymdJ(li.next.date)} に ${li.next.days}日` : ''}</div>
+        ${li.expSoon.map(g => `<div class="alert" style="margin-top:8px"><b>${dayStr(g.rem)}日</b><span>が ${ymdJ(addDays(g.exp,-1))} で時効になります（${ymdJ(g.date)} 付与分）</span></div>`).join('')}
+      </div>
+      ${oblCard(li, false)}
+    </div>
+    ${leaveForm(e.id, false)}
+  </div>
+  <div class="card"><h2>年度ごとの付与・消化</h2>${yearTable(li)}</div>
+  <div class="card"><h2>申請・取得履歴</h2>${leaveList(mine, false)}</div>`; }
+
+/* ── 管理者：ホーム ── */
+function A_home(){
+  const list = actEmps(), alertH = +(S().otAlert ?? 45), key = periodOf(today());
+  const board = list.map(e => ({e, p: punchState(e.id), lv: leaveToday(e.id)}));
+  const working = board.filter(b => b.p.st === 'work' || b.p.st === 'break').length;
+  const pend = leaves().filter(l => l.status === 'pending').sort((a,b) => a.date.localeCompare(b.date));
+  const alerts = [];
+  for(const e of list){
+    const li = leaveInfo(e), sm = summarize(e, key).s;
+    if(li.cur && li.cur.st !== 'ok') alerts.push([li.cur.st, e, `年5日義務：${dayStr(li.cur.done + li.cur.sched)}/5日（期限 ${ymdJ(li.cur.deadline)}・あと${li.cur.left}日）`]);
+    li.obl.filter(o => o.st === 'miss').forEach(o => alerts.push(['danger', e, `年5日義務 未達成（${ymdJ(o.start)}〜${ymdJ(o.deadline)}：${dayStr(o.done)}日）`]));
+    if(sm.ot >= alertH*60*.8) alerts.push([sm.ot >= alertH*60 ? 'danger' : 'warn', e, `今月の時間外 ${dur(sm.ot)}（警告ライン ${alertH}時間）`]);
+    if(sm.miss) alerts.push(['danger', e, `退勤の打刻漏れ ${sm.miss}日`]);
+    if(sm.brkShort) alerts.push(['warn', e, `休憩不足の日 ${sm.brkShort}日`]);
+    li.expSoon.forEach(g => alerts.push(['warn', e, `有給 ${dayStr(g.rem)}日が ${ymdJ(addDays(g.exp,-1))} で時効`]));
+    if(li.shortage > 0) alerts.push(['danger', e, `有給の残日数を ${dayStr(li.shortage)}日 超えて登録されています`]);
+  }
+  alerts.sort((a,b) => (a[0] === 'danger' ? 0 : 1) - (b[0] === 'danger' ? 0 : 1));
+  return `<h1>今日の勤務</h1><p class="lead">${ymdJ(today())}（${DOW[new Date().getDay()]}）・締め期間 ${periodLabel(key)}</p>
+  <div class="g">
+    <div class="card stat"><div class="k">勤務中</div><div class="v">${working}<small>/ ${list.length}名</small></div><div class="d">休憩中 ${board.filter(b => b.p.st === 'break').length}名</div></div>
+    <div class="card stat ${pend.length ? 'warn' : ''}"><div class="k">承認待ちの有給</div><div class="v">${pend.length}<small>件</small></div><div class="d">　</div></div>
+    <div class="card stat ${alerts.some(a => a[0] === 'danger') ? 'danger' : alerts.length ? 'warn' : ''}"><div class="k">要対応</div><div class="v">${alerts.length}<small>件</small></div><div class="d">5日義務・残業・打刻漏れ</div></div>
+  </div>
+  <div class="g2">
+    <div class="card"><h2>出勤ボード</h2>
+      <div class="scroll"><table><thead><tr><th>社員</th><th>状態</th><th class="n">出勤</th><th class="n">実働</th></tr></thead><tbody>
+      ${board.map(({e,p,lv}) => { const c = p.r ? dayCalc(p.r, p.st === 'done' ? null : nowRel(p.date)) : null;
+        return `<tr><td><b>${esc(e.name)}</b><div class="muted">${esc(e.store)}</div></td><td>${lv && p.st === 'off' ? `<span class="pill p-leave">有給（${leaveLabel(lv)}）</span>` : `<span class="pill ${ST[p.st][1]}">${ST[p.st][0]}</span>`}</td><td class="n">${p.r ? hm(p.r.in) : '—'}</td><td class="n">${c ? dur(c.work) : '—'}</td></tr>`; }).join('') || '<tr><td colspan="4" class="empty">社員が未登録です</td></tr>'}
+      </tbody></table></div></div>
+    <div>
+      <div class="card"><h2>要対応</h2>${alerts.length ? alerts.map(([lv,e,t]) => `<div class="alert ${lv === 'danger' ? 'danger' : ''}"><b>${esc(e.name)}</b><span>${t}</span></div>`).join('') : '<div class="empty">対応が必要な項目はありません</div>'}</div>
+      <div class="card"><h2>承認待ちの有給</h2>${leaveList(pend, true)}</div>
+    </div>
+  </div>`; }
+
+/* ── 管理者：勤怠 ── */
+function A_att(){
+  const list = emps().filter(e => !e.retired || Object.keys(att(e.id)).some(d => d >= periodRange(ui.period)[0]));
+  if(!list.length) return '<h1>勤怠</h1><div class="card empty">社員を登録してください（社員・設定）。</div>';
+  if(!ui.emp || !list.find(e => e.id === ui.emp)) ui.emp = list[0].id;
+  const sums = list.map(e => ({e, ...summarize(e, ui.period)})), alertH = +(S().otAlert ?? 45);
+  const sel = sums.find(x => x.e.id === ui.emp);
+  return `<h1>勤怠集計</h1><p class="lead">時間外は「1日8時間超」と「週40時間超」の法定外残業です。休日労働にチェックした日は時間外とは別に集計します。</p>
+  ${pnav()}
+  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">全社員</h2><span class="sp"></span><button class="btn sm" data-act="csvMonth">月次集計CSV</button></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>社員</th><th class="n">出勤日数</th><th class="n">実働</th><th class="n">時間外</th><th class="n">60h超</th><th class="n">深夜</th><th class="n">休日労働</th><th class="n">有給</th><th>注意</th></tr></thead><tbody>
+    ${sums.map(({e,s}) => `<tr class="click ${e.id === ui.emp ? 'sel' : ''}" data-act="selEmp" data-id="${esc(e.id)}"><td data-l="社員"><b>${esc(e.name)}</b></td><td class="n" data-l="出勤日数">${s.days}</td><td class="n" data-l="実働">${dur(s.work)}</td>
+      <td class="n" data-l="時間外" style="${s.ot >= alertH*60 ? 'color:var(--red);font-weight:700' : ''}">${dur(s.ot)}</td><td class="n" data-l="60h超">${dur(s.over60)}</td><td class="n" data-l="深夜">${dur(s.night)}</td><td class="n" data-l="休日労働">${dur(s.hol)}</td><td class="n" data-l="有給">${dayStr(s.leave)}日</td>
+      <td data-l="注意">${s.miss ? `<span class="pill p-red">打刻漏れ${s.miss}</span> ` : ''}${s.brkShort ? `<span class="pill p-amber">休憩不足${s.brkShort}</span>` : ''}</td></tr>`).join('')}
+    </tbody></table></div></div>
+  <div class="row" style="margin:20px 0 10px"><h2 style="margin:0">${esc(sel.e.name)} の明細</h2><span class="sp"></span><button class="btn sm" data-act="csvDays">明細CSV</button></div>
+  ${statCards(sel.s)}
+  <div class="card">${dayTable(sel.e, sel, true)}</div>`; }
+
+/* ── 管理者：有給 ── */
+function A_leave(){
+  const list = actEmps();
+  if(!list.length) return '<h1>有給管理</h1><div class="card empty">社員を登録してください（社員・設定）。</div>';
+  if(!ui.lemp || !list.find(e => e.id === ui.lemp)) ui.lemp = list[0].id;
+  const e = empById(ui.lemp), li = leaveInfo(e);
+  const overview = list.map(x => { const l = leaveInfo(x); return `<tr class="click ${x.id === e.id ? 'sel' : ''}" data-act="selLemp" data-id="${esc(x.id)}"><td data-l="社員"><b>${esc(x.name)}</b></td><td class="n" data-l="残日数">${dayStr(l.avail)}</td>${(cy => `<td class="n" data-l="今年度付与">${cy ? dayStr(cy.granted) : '—'}</td><td class="n" data-l="今年度消化">${cy ? dayStr(cy.taken) : '—'}</td>`)(l.years.find(y => y.cur))}
+    <td data-l="年5日">${l.cur ? `<span class="pill ${l.cur.st === 'ok' ? 'p-ok' : l.cur.st === 'danger' ? 'p-red' : 'p-amber'}">${dayStr(l.cur.done + l.cur.sched)}/5日</span> <span class="muted">〜${ymdJ(l.cur.deadline)}</span>` : '<span class="muted">対象外</span>'}</td>
+    <td class="n" data-l="次回付与">${l.next ? `${ymdJ(l.next.date)}・${l.next.days}日` : '—'}</td></tr>`; }).join('');
+  const myLeaves = leaves().filter(l => l.emp === e.id).sort((a,b) => b.date.localeCompare(a.date)).map(l => ({...l, short: (li.appr.find(x => x.id === l.id) || {}).short}));
+  return `<h1>有給管理</h1><p class="lead">入社6か月で10日、以後1年ごとに11・12・14・16・18・20日を自動付与します。出勤率8割未満などで付与しない年は日数を0に変更してください。</p>
+  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">全社員</h2><span class="sp"></span><button class="btn sm" data-act="csvBook">有給管理簿CSV</button></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>社員</th><th class="n">残日数</th><th class="n">今年度付与</th><th class="n">今年度消化</th><th>年5日義務</th><th class="n">次回付与</th></tr></thead><tbody>${overview}</tbody></table></div></div>
+  <h2 style="margin-top:20px">${esc(e.name)}<span class="muted" style="font-weight:500">　入社 ${ymdJ(e.hireDate)}${e.leaveStart ? `・管理開始 ${ymdJ(e.leaveStart)}` : ''}</span></h2>
+  <div class="g">
+    <div class="card stat"><div class="k">使える残日数</div><div class="v">${dayStr(li.avail)}<small>日</small></div><div class="d">${li.future.length ? `取得予定 ${dayStr(li.sum(li.future))}日は差引済` : '　'}</div></div>
+    <div class="card stat"><div class="k">取得済（累計）</div><div class="v">${dayStr(li.sum(li.taken))}<small>日</small></div><div class="d">申請中 ${dayStr(li.sum(li.pending))}日</div></div>
+    <div class="card stat ${li.lapsed ? 'warn' : ''}"><div class="k">時効で消滅</div><div class="v">${dayStr(li.lapsed)}<small>日</small></div><div class="d">付与から2年</div></div>
+  </div>
+  <div class="g2">${oblCard(li, true)}${leaveForm(e.id, true)}</div>
+  <div class="card"><h2>年度ごとの付与・消化</h2>${yearTable(li)}</div>
+  <div class="card"><h2>付与履歴</h2>
+    <div class="scroll"><table class="stack"><thead><tr><th>付与日（基準日）</th><th class="n">付与</th><th class="n">使用</th><th class="n">残</th><th>有効期限</th><th>区分</th><th></th></tr></thead><tbody>
+    ${li.grants.slice().reverse().map(g => { const expired = g.exp <= today(), fut = g.date > today();
+      return `<tr><td data-l="付与日">${ymdJ(g.date)}</td><td class="n" data-l="付与">${dayStr(g.days)}${g.ov != null ? '<span class="muted">*</span>' : ''}</td><td class="n" data-l="使用">${dayStr(g.used)}</td><td class="n" data-l="残">${dayStr(g.rem)}</td>
+      <td data-l="有効期限">${ymdJ(addDays(g.exp,-1))} ${expired ? `<span class="pill">${g.rem ? '時効' : '終了'}</span>` : fut ? '<span class="pill">未付与</span>' : ''}</td>
+      <td data-l="区分">${g.manual ? `<span class="pill p-leave">移行・手動</span> <span class="muted">${esc(g.note)}</span>` : g.ov != null ? `<span class="muted">標準${g.std}日→変更</span>` : '自動'}</td>
+      <td data-l="">${g.manual ? `<button class="btn sm dan" data-act="delManual" data-k="${esc(g.key)}">削除</button>` : `<button class="btn sm" data-act="editGrant" data-k="${esc(g.date)}">日数変更</button>`}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">付与はまだありません</td></tr>'}
+    </tbody></table></div>
+    ${li.next ? `<div class="muted" style="margin-top:8px">次回：${ymdJ(li.next.date)} に ${li.next.days}日 <button class="btn sm" data-act="editGrant" data-k="${esc(li.next.date)}">日数変更</button></div>` : ''}
+    <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;font-size:20px">導入前の付与分を登録（移行用）</summary>
+      <p class="muted" style="margin:8px 0">このアプリを使い始める前に付与された分は、元の付与日・付与日数・それまでに使った日数で登録すると、時効と年5日義務が正しく計算されます。社員設定の「有給管理開始日」より前の自動付与は計算に入りません。</p>
+      <form data-form="addManual" class="g2"><input type="hidden" name="emp" value="${esc(e.id)}">
+        <div class="f"><label for="mg-d">元の付与日</label><input id="mg-d" type="date" name="date" required></div>
+        <div class="f"><label for="mg-n">付与日数</label><input id="mg-n" type="number" name="days" min="0" max="40" step="0.5" required></div>
+        <div class="f"><label for="mg-u">導入前に使った日数</label><input id="mg-u" type="number" name="usedBefore" min="0" max="40" step="0.5" value="0"></div>
+        <div class="f"><label for="mg-o">メモ</label><input id="mg-o" name="note" maxlength="40"></div>
+        <div><button class="btn pri">付与分を登録</button></div></form></details>
+  </div>
+  <div class="card"><h2>取得の記録</h2>${leaveList(myLeaves, true)}</div>`; }
+
+/* ── 管理者：申請 ── */
+function A_req(){
+  const all = leaves().sort((a,b) => (b.at||0) - (a.at||0));
+  const pend = all.filter(l => l.status === 'pending').sort((a,b) => a.date.localeCompare(b.date));
+  return `<h1>有給の申請</h1><p class="lead">承認すると残日数から差し引かれます。取消すると残日数に戻ります。</p>
+  <div class="card"><h2>承認待ち（${pend.length}件）</h2>${leaveList(pend, true)}</div>
+  <div class="card"><h2>最近の履歴</h2>${leaveList(all.filter(l => l.status !== 'pending').slice(0,40), true)}</div>`; }
+
+/* ── 管理者：社員・設定 ── */
+function A_set(){
+  const st = S();
+  return `<h1>社員・設定</h1><p class="lead">正社員のデータはアルバイトとは別に保存されます。</p>
+  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">正社員</h2><span class="sp"></span><button class="btn pri sm" data-act="editEmp">＋ 社員を追加</button></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>氏名</th><th>所属</th><th>入社日</th><th class="n">所定/日</th><th>有給管理開始</th><th></th></tr></thead><tbody>
+    ${emps().map(e => `<tr><td data-l="氏名"><b>${esc(e.name)}</b> ${e.retired ? '<span class="pill">退職</span>' : ''}</td><td data-l="所属">${esc(e.store)}</td><td data-l="入社日">${ymdJ(e.hireDate)}</td><td class="n" data-l="所定/日">${e.schedHours ?? 8}h</td><td data-l="有給管理開始">${e.leaveStart ? ymdJ(e.leaveStart) : '入社時から'}</td>
+      <td data-l=""><button class="btn sm" data-act="editEmp" data-id="${esc(e.id)}">編集</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">まだ登録がありません</td></tr>'}
+    </tbody></table></div></div>
+  <div class="g2">
+    <form class="card" data-form="settings"><h2>集計の設定</h2>
+      <div class="f"><label for="s-c">締め日</label><select id="s-c" name="closingDay">${[...Array(27)].map((_,i) => i+1).map(d => `<option value="${d}" ${+(st.closingDay ?? 20) === d ? 'selected' : ''}>${d}日締め（翌日〜翌月${d}日）</option>`).join('')}<option value="31" ${+(st.closingDay ?? 20) === 31 ? 'selected' : ''}>月末締め</option></select></div>
+      <div class="f"><label for="s-w">週の起算曜日（週40時間の計算）</label><select id="s-w" name="weekStart">${DOW.map((d,i) => `<option value="${i}" ${+(st.weekStart ?? 0) === i ? 'selected' : ''}>${d}曜日</option>`).join('')}</select></div>
+      <div class="f"><label for="s-o">月の時間外 警告ライン（36協定の上限など）</label><input id="s-o" type="number" name="otAlert" min="1" max="100" value="${st.otAlert ?? 45}"></div>
+      <button class="btn pri">保存</button></form>
+    <div>
+      <form class="card" data-form="adminPw"><h2>管理者パスワード</h2>
+        <div class="f"><label for="s-p1">新しいパスワード（6文字以上）</label><input id="s-p1" type="password" name="p1" autocomplete="new-password"></div>
+        <div class="f"><label for="s-p2">確認</label><input id="s-p2" type="password" name="p2" autocomplete="new-password"></div>
+        <button class="btn pri">変更</button>${!st.adminHash ? '<div class="alert danger" style="margin-top:10px">初期パスワードのままです。変更してください。</div>' : ''}</form>
+      <div class="card"><h2>データ</h2>
+        <div class="muted" style="margin-bottom:10px">${isDemo ? 'デモモード：この端末のブラウザにだけ保存されています。' : `Firebase の「${DB_ROOT}/」に保存しています。`}</div>
+        <div class="row"><button class="btn sm" data-act="exportJson">バックアップ（JSON）</button>${isDemo ? '<button class="btn sm dan" data-act="resetDemo">デモデータを初期化</button>' : ''}</div></div>
+    </div>
+  </div>`; }
+
+/* ════════ modal ════════ */
+function openModal(html){ $('#mbox').innerHTML = html; $('#modal').hidden = false; }
+function closeModal(){ $('#modal').hidden = true; $('#mbox').innerHTML = ''; modalYes = null; if(deferred){ deferred = false; render(); } }
+function ask(msg, yes, label = 'はい'){ modalYes = yes;
+  openModal(`<p style="font-size:22px;margin-bottom:16px">${msg}</p><div class="row end"><button class="btn" data-act="mclose">キャンセル</button><button class="btn pri" data-act="myes">${label}</button></div>`); }
+$('#modal').addEventListener('click', e => { if(e.target.id === 'modal') closeModal(); });
+
+function dayModal(empId, d){
+  const e = empById(empId), r = att(empId)[d] || {}, bs = brks(r);
+  const brow = (b = {}) => `<div class="brk"><input type="time" name="bs" value="${tval(b.s)}" aria-label="休憩開始"><span>〜</span><input type="time" name="be" value="${tval(b.e)}" aria-label="休憩終了"><button type="button" class="btn sm" data-act="delBrk">×</button></div>`;
+  openModal(`<form data-form="saveDay"><h2>${esc(e.name)}・${md(d)}</h2>
+    <input type="hidden" name="emp" value="${esc(empId)}"><input type="hidden" name="date" value="${d}">
+    <div class="g2"><div class="f"><label for="d-in">出勤</label><input id="d-in" type="time" name="in" value="${tval(r.in)}"></div>
+    <div class="f"><label for="d-out">退勤（日付をまたぐ場合もそのまま入力）</label><input id="d-out" type="time" name="out" value="${tval(r.out)}"></div></div>
+    <div class="lab" style="margin-bottom:6px">休憩</div><div id="brks">${(bs.length ? bs : [{}]).map(brow).join('')}</div>
+    <button type="button" class="btn sm" data-act="addBrk" style="margin-bottom:12px">＋ 休憩を追加</button>
+    <label class="chk"><input type="checkbox" name="hol" ${r.hol ? 'checked' : ''}>法定休日の出勤（休日労働として集計）</label>
+    <div class="f"><label for="d-note">メモ</label><input id="d-note" name="note" value="${esc(r.note)}" maxlength="60"></div>
+    <div class="row">${r.in != null ? '<button type="button" class="btn dan" data-act="delDay">この日の記録を削除</button>' : ''}<span class="sp"></span><button type="button" class="btn" data-act="mclose">閉じる</button><button class="btn pri">保存</button></div></form>`);
+  dayModal.brow = brow; }
+
+function empModal(id){
+  const e = id ? empById(id) : {schedHours:8, store:STORES[0]};
+  openModal(`<form data-form="saveEmp"><h2>${id ? '社員を編集' : '社員を追加'}</h2><input type="hidden" name="id" value="${esc(id || '')}">
+    <div class="f"><label for="m-n">氏名</label><input id="m-n" name="name" required value="${esc(e.name)}"></div>
+    <div class="f"><label for="m-s">所属</label><select id="m-s" name="store">${STORES.map(s => `<option ${e.store === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    <div class="g2"><div class="f"><label for="m-h">入社日</label><input id="m-h" type="date" name="hireDate" required value="${esc(e.hireDate)}"></div>
+    <div class="f"><label for="m-sh">所定労働時間／日</label><input id="m-sh" type="number" name="schedHours" min="1" max="8" step="0.25" value="${e.schedHours ?? 8}"></div></div>
+    <div class="f"><label for="m-ls">有給管理開始日（導入前から在籍の人のみ）</label><input id="m-ls" type="date" name="leaveStart" value="${esc(e.leaveStart)}"><span class="muted">この日より前の自動付与は計算せず、残っている分は「有給」タブの移行登録で入れます。</span></div>
+    <div class="f"><label for="m-p">ログインPIN（4〜6桁）${id ? '・変更する時だけ入力' : ''}</label><input id="m-p" name="pin" inputmode="numeric" pattern="[0-9]{4,6}" ${id ? '' : 'required'} autocomplete="off"></div>
+    <label class="chk"><input type="checkbox" name="retired" ${e.retired ? 'checked' : ''}>退職（一覧とログインから外す）</label>
+    <div class="row end"><button type="button" class="btn" data-act="mclose">閉じる</button><button class="btn pri">保存</button></div></form>`); }
+
+/* ════════ actions ════════ */
+const ACT = {
+  ltab: d => { document.querySelectorAll('.ltab').forEach(b => b.classList.toggle('on', b.dataset.t === d.t)); $('#lf-staff').hidden = d.t !== 'staff'; $('#lf-admin').hidden = d.t !== 'admin'; showErr(''); },
+  logout: () => logout(),
+  tab: d => { tab = d.t; ui.period = periodOf(today()); render(); window.scrollTo(0,0); },
+  per: d => { ui.period = +d.n === 0 ? periodOf(today()) : shiftPeriod(ui.period, +d.n); render(); },
+  selEmp: d => { ui.emp = d.id; render(); },
+  selLemp: d => { ui.lemp = d.id; render(); },
+  mclose: () => closeModal(),
+  myes: () => { const f = modalYes; closeModal(); f && f(); },
+  punch: d => {
+    const id = me.id, p = punchState(id), path = dt => `attendance/${id}/${dt}`;
+    if(d.k === 'in'){ if(p.st !== 'off') return; const lt = leaveToday(id);
+      const go = () => { setPath(path(today()), {in: nowRel(today()), breaks: []}); toast('出勤しました'); };
+      lt && lt.amt == 1 ? ask('今日は有給（全日）で登録されています。出勤しますか？', go, '出勤する') : go(); return; }
+    const r = JSON.parse(JSON.stringify(p.r)), now = nowRel(p.date); r.breaks = brks(r);
+    if(d.k === 'bs' && p.st === 'work'){ r.breaks.push({s: now}); setPath(path(p.date), r); toast('休憩に入りました'); }
+    if(d.k === 'be' && p.st === 'break'){ const b = r.breaks.find(x => x.e == null); b.e = Math.max(now, b.s); setPath(path(p.date), r); toast('休憩を終了しました'); }
+    if(d.k === 'out' && (p.st === 'work' || p.st === 'break')) ask(`退勤しますか？（${hm(now)}）`, () => {
+      r.breaks.forEach(b => { if(b.e == null) b.e = now; }); r.out = now; setPath(path(p.date), r); toast('お疲れさまでした'); }, '退勤する');
+  },
+  editDay: d => dayModal(d.e, d.d),
+  addBrk: () => $('#brks').insertAdjacentHTML('beforeend', dayModal.brow()),
+  delBrk: (d,b) => b.closest('.brk').remove(),
+  delDay: () => { const f = $('#mbox form'), emp = f.emp.value, date = f.date.value; ask(`${md(date)} の勤怠記録を削除しますか？`, () => { setPath(`attendance/${emp}/${date}`, null); toast('削除しました'); }, '削除する'); },
+  editEmp: d => empModal(d.id),
+  editGrant: d => { const e = empById(ui.lemp), ov = (e.grantOv||{})[d.k];
+    openModal(`<form data-form="saveGrant"><h2>${ymdJ(d.k)} の付与日数</h2><input type="hidden" name="date" value="${esc(d.k)}">
+      <p class="muted" style="margin-bottom:10px">直前1年間の出勤率が8割未満の場合は 0 にします。空欄で標準日数に戻ります。</p>
+      <div class="f"><label for="g-d">付与日数</label><input id="g-d" type="number" name="days" min="0" max="40" step="0.5" value="${ov ?? ''}"></div>
+      <div class="row end"><button type="button" class="btn" data-act="mclose">閉じる</button><button class="btn pri">保存</button></div></form>`); },
+  delManual: d => ask('この付与分を削除しますか？', () => setPath(`employees/${ui.lemp}/manual/${d.k}`, null), '削除する'),
+  lapprove: d => { setPath(`leaves/${d.id}/status`, 'approved'); setPath(`leaves/${d.id}/decidedAt`, Date.now()); toast('承認しました'); },
+  lreject: d => ask('この申請を却下しますか？', () => { setPath(`leaves/${d.id}/status`, 'rejected'); setPath(`leaves/${d.id}/decidedAt`, Date.now()); }, '却下する'),
+  lcancel: d => ask('承認済みの有給を取消しますか？残日数に戻ります。', () => setPath(`leaves/${d.id}/status`, 'cancelled'), '取消す'),
+  lwithdraw: d => ask('申請を取り下げますか？', () => setPath(`leaves/${d.id}`, null), '取り下げる'),
+  csvMonth: () => { const rows = [['期間', periodLabel(ui.period)], ['社員','所属','出勤日数','実働(h)','時間外(h)','うち60h超(h)','法内残業(h)','深夜(h)','休日労働(h)','休日労働日数','有給取得日数','打刻漏れ','休憩不足日']];
+    emps().forEach(e => { const {s} = summarize(e, ui.period); if(!s.days && !s.leave && e.retired) return;
+      rows.push([e.name, e.store, s.days, hrs(s.work), hrs(s.ot), hrs(s.over60), hrs(s.legalIn), hrs(s.night), hrs(s.hol), s.holDays, s.leave, s.miss, s.brkShort]); });
+    dlCSV(rows, `正社員勤怠_${ui.period}.csv`); },
+  csvDays: () => { const e = empById(ui.emp), sum = summarize(e, ui.period), rows = [['社員', e.name, '期間', periodLabel(ui.period)], ['日付','曜日','出勤','退勤','休憩(分)','実働(h)','時間外(h)','深夜(h)','休日労働','メモ']];
+    for(let d = sum.from; d <= sum.to; d = addDays(d,1)){ const v = sum.days[d]; if(!v) continue;
+      rows.push([d, DOW[parseD(d).getDay()], hm(v.r.in), hm(v.r.out), v.brk ?? '', v.work != null ? hrs(v.work) : '打刻漏れ', hrs(v.ot), hrs(v.night), v.r.hol ? '○' : '', v.r.note || '']); }
+    dlCSV(rows, `勤怠明細_${e.name}_${ui.period}.csv`); },
+  csvBook: () => { const rows = [['年次有給休暇管理簿', `出力日 ${ymdJ(today())}`], ['社員','入社日','基準日(付与日)','付与日数','有効期限','使用日数','残日数','取得日(時季)','年5日義務']];
+    emps().forEach(e => { const li = leaveInfo(e);
+      li.grants.forEach(g => { const end = addMonths(g.date, 12), ob = li.obl.find(o => o.start === g.date);
+        const dates = li.appr.filter(l => l.date >= g.date && l.date < end).map(l => `${ymdJ(l.date)}${l.amt == 1 ? '' : '(半)'}`).join(' ');
+        rows.push([e.name, e.hireDate, g.date, g.days, addDays(g.exp,-1), g.used, g.rem, (g.manual && g.usedBefore ? `導入前${g.usedBefore}日 ` : '') + dates, ob ? {ok:'達成', miss:'未達成', warn:'進行中', danger:'進行中(期限間近)'}[ob.st] : '対象外']); }); });
+    dlCSV(rows, `有給休暇管理簿_${today()}.csv`); },
+  exportJson: () => { const b = new Blob([JSON.stringify(DB, null, 1)], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `seishain_backup_${today()}.json`; a.click(); },
+  resetDemo: () => ask('デモデータを初期状態に戻しますか？', async () => { DB = await seed(); lsSet('seishain-demo', DB); render(); toast('初期化しました'); }, '初期化'),
+};
+function dlCSV(rows, name){ const csv = '﻿' + rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'})); a.download = name; a.click(); }
+
+/* ════════ forms ════════ */
+const FORMS = {
+  async loginStaff(fd){ const e = empById(fd.get('emp')); if(!e){ showErr('名前を選んでください'); return; }
+    if(!e.pinHash || await hash(fd.get('pin')) !== e.pinHash){ showErr('PINが正しくありません'); return; }
+    showErr(''); $('#l-pin').value = ''; enter({role:'staff', id:e.id}, !!fd.get('keep')); },
+  async loginAdmin(fd){ const pw = fd.get('pw'), h = S().adminHash;
+    if(h ? await hash(pw) !== h : pw !== 'admin1234'){ showErr('パスワードが正しくありません'); return; }
+    showErr(''); $('#l-pw').value = ''; enter({role:'admin'}, false); },
+  saveDay(fd){
+    const emp = fd.get('emp'), date = fd.get('date'), inM = pmin(fd.get('in'));
+    if(inM == null){ toast('出勤時刻を入力してください'); return; }
+    let out = pmin(fd.get('out')); if(out != null && out <= inM) out += 1440;
+    const ss = fd.getAll('bs'), ee = fd.getAll('be'), breaks = [];
+    ss.forEach((s,i) => { let a = pmin(s), b = pmin(ee[i]); if(a == null) return; if(a < inM) a += 1440; if(b != null){ if(b < a) b += 1440; } breaks.push(b != null ? {s:a, e:b} : {s:a}); });
+    const r = {in: inM, breaks, note: fd.get('note') || '', editedAt: Date.now()}; if(out != null) r.out = out; if(fd.get('hol')) r.hol = true;
+    setPath(`attendance/${emp}/${date}`, r); closeModal(); toast('保存しました'); },
+  async saveEmp(fd){
+    const id = fd.get('id') || uid('e'), old = empById(id) || {}, pin = fd.get('pin');
+    if(pin && !/^\d{4,6}$/.test(pin)){ toast('PINは4〜6桁の数字にしてください'); return; }
+    const {id:_, ...keep} = old;
+    const e = {...keep, name: fd.get('name').trim(), store: fd.get('store'), hireDate: fd.get('hireDate'), schedHours: +fd.get('schedHours') || 8,
+      leaveStart: fd.get('leaveStart') || null, retired: !!fd.get('retired'), order: old.order ?? emps().length};
+    if(pin) e.pinHash = await hash(pin);
+    setPath(`employees/${id}`, JSON.parse(JSON.stringify(e))); closeModal(); toast('保存しました'); },
+  saveGrant(fd){ const v = fd.get('days'); setPath(`employees/${ui.lemp}/grantOv/${fd.get('date')}`, v === '' ? null : +v); closeModal(); toast('保存しました'); },
+  addManual(fd, f){ setPath(`employees/${fd.get('emp')}/manual/${uid('m')}`, {date: fd.get('date'), days: +fd.get('days'), usedBefore: +fd.get('usedBefore') || 0, note: fd.get('note') || ''}); f.reset(); toast('登録しました'); },
+  leaveReq(fd, f){ makeLeaves(fd, f, false); },
+  leaveAdmin(fd, f){ makeLeaves(fd, f, true); },
+  settings(fd){ setPath('settings/closingDay', +fd.get('closingDay')); setPath('settings/weekStart', +fd.get('weekStart')); setPath('settings/otAlert', +fd.get('otAlert') || 45); toast('保存しました'); },
+  async adminPw(fd, f){ const a = fd.get('p1'), b = fd.get('p2'); if(a.length < 6){ toast('6文字以上にしてください'); return; } if(a !== b){ toast('確認が一致しません'); return; }
+    setPath('settings/adminHash', await hash(a)); f.reset(); toast('パスワードを変更しました'); },
+};
+function makeLeaves(fd, f, admin){
+  const emp = fd.get('emp'), e = empById(emp), from = fd.get('from'), kind = fd.get('kind');
+  let to = fd.get('to') || from; if(to < from) to = from;
+  if(kind !== 'full') to = from;
+  const amt = kind === 'full' ? 1 : .5, dates = [];
+  for(let d = from; d <= to; d = addDays(d,1)) dates.push(d);
+  if(dates.length > 31){ toast('一度に登録できるのは31日までです'); return; }
+  const live = leaves().filter(l => l.emp === emp && (l.status === 'approved' || l.status === 'pending'));
+  const dup = dates.filter(d => live.some(l => l.date === d && (l.amt == 1 || amt == 1 || l.half === kind)));
+  if(dup.length){ toast(`${ymdJ(dup[0])} はすでに登録があります`); return; }
+  const li = leaveInfo(e), need = dates.length*amt, room = li.avail - li.sum(li.pending);
+  const go = () => { dates.forEach(d => setPath(`leaves/${uid('l')}`, {emp, date:d, amt, half: kind === 'full' ? '' : kind, reason: fd.get('reason') || '', status: admin ? 'approved' : 'pending', at: Date.now(), by: admin ? 'admin' : 'staff'}));
+    f.reset(); toast(admin ? `${dates.length}件 登録しました` : '申請しました。承認をお待ちください'); };
+  if(need > room + 1e-9){ if(!admin){ toast(`残日数が足りません（申請可能 ${dayStr(Math.max(0,room))}日）`); return; }
+    ask(`残日数（${dayStr(room)}日）を超えます。それでも登録しますか？`, go, '登録する'); return; }
+  go(); }
+
+/* ════════ events ════════ */
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if(!b || b.disabled) return; const f = ACT[b.dataset.act]; if(f){ e.preventDefault(); f(b.dataset, b, e); } });
+document.addEventListener('submit', e => { const f = e.target; if(f.dataset.form && FORMS[f.dataset.form]){ e.preventDefault(); FORMS[f.dataset.form](new FormData(f), f); } });
+function logout(){ me = null; lsSet('seishain-me', null); $('#app').hidden = true; $('#login').hidden = false; closeModal(); ACT.ltab({t:'staff'}); fillLogin(); }
+
+/* ════════ start ════════ */
+(async () => {
+  try { await initStore(); }
+  catch(err){ showErr('データに接続できません。通信状況と Firebase の設定を確認してください。'); console.error(err); return; }
+  fillLogin();
+  const saved = lsGet('seishain-me');
+  if(saved && saved.role === 'staff' && empById(saved.id) && !empById(saved.id).retired) enter(saved, true);
+})();
+}
+</script>
+
+
+<div></div></body></html>
