@@ -50,6 +50,11 @@ body{font-family:'Zen Kaku Gothic New',sans-serif;background:var(--paper);color:
 .sidebar-mode{margin:8px 12px 0;padding:4px 10px;border-radius:var(--r-sm);font-size:10px;font-weight:700;letter-spacing:.06em;text-align:center}
 .sidebar-mode.admin{background:rgba(26,122,86,.3);color:var(--green-pale)}
 .sidebar-mode.staff-mode{background:rgba(26,92,160,.3);color:#A8C8F8}
+.sidebar-pay{margin:10px 12px 0;padding:10px 12px;border-radius:var(--r-sm);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
+.sidebar-pay .sp-label{font-size:10px;font-weight:700;letter-spacing:.06em;color:rgba(255,255,255,.55)}
+.sidebar-pay .sp-period{font-size:10px;color:rgba(255,255,255,.4);margin-top:1px}
+.sidebar-pay .sp-amount{font-family:'DM Mono',monospace;font-size:20px;font-weight:700;color:var(--green-pale);margin-top:4px;line-height:1.2}
+.sidebar-pay .sp-sub{font-size:10px;color:rgba(255,255,255,.5);margin-top:3px;line-height:1.5}
 .nav-group{padding:.75rem 0}
 .nav-label{font-size:10px;font-weight:700;letter-spacing:.12em;color:rgba(255,255,255,.35);padding:.25rem 1.25rem;text-transform:uppercase}
 .nav-item{display:flex;align-items:center;gap:10px;padding:.6rem 1.25rem;font-size:13px;font-weight:500;color:rgba(255,255,255,.65);cursor:pointer;border-left:3px solid transparent;transition:all .15s}
@@ -282,6 +287,7 @@ h3{font-size:12px;font-weight:700;color:var(--ink2);margin-bottom:.75rem;text-tr
       <div class="brand">シフト<br>給与管理</div>
       <div class="sub">v3.0</div>
       <div class="sidebar-mode admin" id="sidebar-mode">管理者モード</div>
+      <div class="sidebar-pay" id="sidebar-pay" style="display:none"></div>
     </div>
     <div class="nav-group">
       <div class="nav-label">メニュー</div>
@@ -964,6 +970,7 @@ function applyRole(){
   const mode=document.getElementById('sidebar-mode');
   mode.textContent=isA?'管理者モード':me.name;mode.className='sidebar-mode '+(isA?'admin':'staff-mode');
   document.getElementById('sidebar-user').textContent=isA?'全機能利用可能':'出退勤入力のみ';
+  renderSidebarPay();
   document.querySelectorAll('.admin-only').forEach(el=>el.style.display=isA?'flex':'none');
   document.getElementById('store-filter-bar').style.display=isA?'flex':'none';
   const sel=document.getElementById('ci-staff');
@@ -1309,26 +1316,50 @@ function renderMonthly(){
 }
 function selMStaff(id){_mStaff=id;renderMonthly()}
 
+/* ── 1人分・1給与期間（21日〜20日）の集計 ──
+   月次集計とサイドバーの「今月のバイト代」で同じ計算を使う */
+function calcStaffPeriod(st,key){
+  const recs=records.filter(r=>r.staffId===st.id&&pKey(r.date)===key);
+  const days=recs.length;
+  const wdH=recs.filter(r=>!r.sp).reduce((s,r)=>s+r.nHours+r.nightHours,0);
+  const spH=recs.filter(r=>r.sp).reduce((s,r)=>s+r.nHours+r.nightHours,0);
+  const busyH=recs.filter(r=>isBusySeason(r.date)).reduce((s,r)=>s+r.nHours+r.nightHours,0); // 通常労働時間と重複集計
+  const busyPremium=calcBusyPremium(busyH,st.wage);
+  const ntP=recs.reduce((s,r)=>s+Math.round(r.nightHours*(r.ew||st.wage)*0.25),0);
+  const tT=recs.reduce((s,r)=>s+(r.transport||0),0);
+  const payTotal=recs.reduce((s,r)=>s+r.totalPay,0); // 労働分＋交通費
+  const allowance=st.allowance||0;
+  const laborPay=payTotal-tT; // 交通費を除いた労働対価
+  const grossPay=laborPay+tT+allowance+busyPremium; // 支給合計（交通費・手当・繁忙期手当込み）
+  const taxableBase=laborPay+allowance+busyPremium; // 課税対象（非課税の交通費は除く）
+  const tax=calcIncomeTax(taxableBase);
+  const netPay=grossPay-tax;
+  const hours=recs.reduce((s,r)=>s+r.totalHours,0);
+  return{days,hours,wdH,spH,busyH,ntP,tT,allowance,busyPremium,grossPay,tax,netPay};
+}
+
+/* ── サイドバー：ログイン中のアルバイトの今月（21日〜20日）のバイト代 ── */
+function renderSidebarPay(){
+  const box=document.getElementById('sidebar-pay');if(!box)return;
+  const st=me&&me.role==='staff'?staffList.find(s=>s.id===me.staffId):null;
+  if(!st){box.style.display='none';box.innerHTML='';return;}
+  const key=pKey(localYMD());
+  const [y,m]=key.split('-').map(Number);const nm=m===12?1:m+1;
+  const c=calcStaffPeriod(st,key);
+  const extras=['交通費'];if(c.allowance)extras.push('手当');if(c.busyPremium)extras.push('繁忙期手当');
+  box.innerHTML=`<div class="sp-label">今月のバイト代</div>
+    <div class="sp-period">${m}/21〜${nm}/20</div>
+    <div class="sp-amount">${fY(c.grossPay)}</div>
+    <div class="sp-sub">出勤${c.days}日・${fH(c.hours)}<br>${extras.join('・')}込み${c.tax?`<br>所得税${fY(c.tax)}を引くと ${fY(c.netPay)}`:''}</div>`;
+  box.style.display='block';
+}
+
 /* ── 全スタッフ月次集計（コピー＆CSV用） ── */
 function buildMonthlySummaryRows(key){
   const sl=monthlyStaff(key);
   const header=['スタッフ名','店舗','出勤日数','平日労働時間(h)','割増日労働時間(h)','繁忙期時間(h)','深夜手当(円)','交通費(円)','各種手当(円)','繁忙期手当(円)','支給合計(円)','所得税(円)','差引支給額(円)'];
   const dataRows=sl.map(st=>{
-    const recs=records.filter(r=>r.staffId===st.id&&pKey(r.date)===key);
-    const days=recs.length;
-    const wdH=recs.filter(r=>!r.sp).reduce((s,r)=>s+r.nHours+r.nightHours,0);
-    const spH=recs.filter(r=>r.sp).reduce((s,r)=>s+r.nHours+r.nightHours,0);
-    const busyH=recs.filter(r=>isBusySeason(r.date)).reduce((s,r)=>s+r.nHours+r.nightHours,0); // 通常労働時間と重複集計
-    const busyPremium=calcBusyPremium(busyH,st.wage);
-    const ntP=recs.reduce((s,r)=>s+Math.round(r.nightHours*(r.ew||st.wage)*0.25),0);
-    const tT=recs.reduce((s,r)=>s+(r.transport||0),0);
-    const payTotal=recs.reduce((s,r)=>s+r.totalPay,0); // 労働分＋交通費
-    const allowance=st.allowance||0;
-    const laborPay=payTotal-tT; // 交通費を除いた労働対価
-    const grossPay=laborPay+tT+allowance+busyPremium; // 支給合計（交通費・手当・繁忙期手当込み）
-    const taxableBase=laborPay+allowance+busyPremium; // 課税対象（非課税の交通費は除く）
-    const tax=calcIncomeTax(taxableBase);
-    const netPay=grossPay-tax;
+    const {days,wdH,spH,busyH,ntP,tT,allowance,busyPremium,grossPay,tax,netPay}=calcStaffPeriod(st,key);
     return{row:[st.name,st.store,days,Math.round(wdH*10)/10,Math.round(spH*10)/10,Math.round(busyH*10)/10,ntP,tT,allowance,busyPremium,grossPay,tax,netPay],
       raw:{days,wdH,spH,busyH,ntP,tT,allowance,busyPremium,grossPay,tax,netPay}};
   });
@@ -1651,7 +1682,7 @@ function clearAll(){
   staffList=[];records=[];cloudSave();renderAll();alert('削除しました');
 }
 
-function renderAll(){renderStaffList();renderCiStoreFilter();renderStaffSelect();renderRecent();buildStaffSel();if(document.getElementById('monthly')?.classList.contains('active')){buildMOpts();renderMonthly();renderMonthlySummary();}}
+function renderAll(){renderSidebarPay();renderStaffList();renderCiStoreFilter();renderStaffSelect();renderRecent();buildStaffSel();if(document.getElementById('monthly')?.classList.contains('active')){buildMOpts();renderMonthly();renderMonthlySummary();}}
 
 /* ── INIT：Firebase に接続して読み込み ── */
 document.getElementById('ci-date').value = localYMD();
