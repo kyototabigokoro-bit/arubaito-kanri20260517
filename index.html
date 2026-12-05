@@ -637,33 +637,155 @@ let _syncTimer = null;
 function getCfg(){ return { binId: FIXED_BIN_ID, apiKey: FIXED_API_KEY }; }
 function saveCfg(c){}
 
+/* ══════════════════════════════════════════════════════════
+   データ保存（JSONBin）
+   JSONBin 無料プランは 1 回の保存が 100KB まで。
+   本体 bin が大きくなったら、古い記録を「アーカイブ bin」へ自動で移し、
+   本体を常に小さく保つ（2026-12 修正：100KB 到達で保存不可になった件）。
+   ・本体 bin   : staffList / 直近の records / adminPW / appSettings / archives
+   ・アーカイブ : { records:[...] }  ← archives:[{binId,from,to,rev}] の日付範囲の記録
+   画面側の `records` は「本体 + 全アーカイブ」を合わせた全件のまま。
+   ══════════════════════════════════════════════════════════ */
+const BIN_LIMIT_BYTES   = 100000;  // 無料プランの上限
+const ROLLOVER_AT_BYTES = 80000;   // 本体がこれを超えたら古い記録をアーカイブへ
+let archives     = [];             // [{binId, from, to, rev}]
+let archiveSnap  = {};             // binId -> 最後に読み書きした JSON（変更検知用）
+let archiveBad   = {};             // binId -> true（読み込み失敗。上書き禁止）
+let _saving      = Promise.resolve();
+
+const byteLen = o => new Blob([typeof o==='string'?o:JSON.stringify(o)]).size;
+const binHeaders = ()=>({'Content-Type':'application/json','X-Master-Key':FIXED_API_KEY});
+
+async function binGet(id){
+  const r = await fetch(`${JSONBIN_BASE}/${id}/latest`,{headers:{'X-Master-Key':FIXED_API_KEY,'X-Bin-Meta':'false'}});
+  if(!r.ok) throw new Error('読み込み失敗 HTTP '+r.status);
+  return r.json();
+}
+async function binPut(id, body){
+  const json = JSON.stringify(body);
+  if(byteLen(json) > BIN_LIMIT_BYTES) throw new Error(`データが ${BIN_LIMIT_BYTES/1000}KB の上限を超えています（${Math.round(byteLen(json)/1000)}KB）`);
+  const r = await fetch(`${JSONBIN_BASE}/${id}`,{method:'PUT',headers:binHeaders(),body:json});
+  if(!r.ok){ let m=''; try{m=(await r.json()).message||'';}catch(e){} throw new Error(`保存失敗 HTTP ${r.status} ${m}`); }
+}
+async function binCreate(name, body){
+  const json = JSON.stringify(body);
+  if(byteLen(json) > BIN_LIMIT_BYTES) throw new Error('アーカイブが上限サイズを超えています');
+  const r = await fetch(JSONBIN_BASE,{method:'POST',headers:{...binHeaders(),'X-Bin-Private':'true','X-Bin-Name':name},body:json});
+  if(!r.ok){ let m=''; try{m=(await r.json()).message||'';}catch(e){} throw new Error(`アーカイブ作成失敗 HTTP ${r.status} ${m}`); }
+  const d = await r.json();
+  const id = d?.metadata?.id;
+  if(!id) throw new Error('アーカイブ作成失敗（IDが返りません）');
+  return id;
+}
+
+/* 記録を「どのアーカイブ／本体」に入れるかを日付で振り分け */
+function archiveOf(date){ return archives.find(a=>date>=a.from && date<=a.to) || null; }
+function splitRecords(){
+  const main=[], byBin={};
+  archives.forEach(a=>byBin[a.binId]=[]);
+  for(const r of records){ const a=archiveOf(r.date); if(a) byBin[a.binId].push(r); else main.push(r); }
+  return {main, byBin};
+}
+const mainBody = (main)=>({staffList, records:main, adminPW, appSettings, archives});
+
+/* 本体から取り込む（cloudLoad / ポーリング共通） */
+function applyMain(data){
+  staffList = data.staffList || [];
+  adminPW   = data.adminPW   || 'admin1234';
+  appSettings = Object.assign({busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0}, data.appSettings||{});
+  return data.records || [];
+}
+async function loadArchives(list, keep){
+  // keep: binId -> records（rev が同じなら再取得しない）
+  const out = {};
+  await Promise.all(list.map(async a=>{
+    if(keep && keep[a.binId] && !archiveBad[a.binId]){ out[a.binId]=keep[a.binId]; return; }
+    try{
+      const d = await binGet(a.binId);
+      out[a.binId] = d.records || [];
+      archiveSnap[a.binId] = JSON.stringify(out[a.binId]);
+      delete archiveBad[a.binId];
+    }catch(e){
+      console.error('archive load:',a.binId,e);
+      archiveBad[a.binId] = true; out[a.binId] = [];
+    }
+  }));
+  return out;
+}
+
 /* ── JSONBin からデータ取得 ── */
 async function cloudLoad(){
-  const cfg = getCfg();
   try{
-    const r = await fetch(`${JSONBIN_BASE}/${cfg.binId}/latest`,{
-      headers:{'X-Master-Key': cfg.apiKey, 'X-Bin-Meta': 'false'}
-    });
-    if(!r.ok) throw new Error(r.status);
-    const data = await r.json();
-    staffList = data.staffList || [];
-    records   = data.records   || [];
-    adminPW   = data.adminPW   || 'admin1234';
-    appSettings = Object.assign({busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0}, data.appSettings||{});
+    const data = await binGet(FIXED_BIN_ID);
+    const mainRecs = applyMain(data);
+    archives = data.archives || [];
+    archiveSnap = {}; archiveBad = {};
+    const arc = await loadArchives(archives);
+    records = [...Object.values(arc).flat(), ...mainRecs];
+    if(Object.keys(archiveBad).length) alert('⚠️ 過去の記録（アーカイブ）の一部を読み込めませんでした。\n再読み込みしてください。（過去分は上書きしません）');
     return true;
   }catch(e){ console.error('cloudLoad:',e); return false; }
 }
 
-/* ── JSONBin へデータ保存 ── */
+/* 本体が大きい場合、古い記録をアーカイブ bin に退避する。
+   残すのは「前の給与期間（締め日20日）の初日」以降の記録。 */
+function rolloverCutoff(){
+  const t = new Date(); t.setHours(0,0,0,0);
+  // 今日が属する期間の初日（21日）
+  let y=t.getFullYear(), m=t.getMonth();
+  if(t.getDate()<=20) m-=1;           // 今日が1〜20日なら前月21日始まり
+  m-=1;                                // さらに一つ前の期間の初日まで残す
+  const start = new Date(y, m, 21);
+  start.setDate(start.getDate()-1);    // その前日 = アーカイブに入れる最終日
+  const p=n=>String(n).padStart(2,'0');
+  return `${start.getFullYear()}-${p(start.getMonth()+1)}-${p(start.getDate())}`;
+}
+async function maybeRollover(main){
+  if(byteLen(mainBody(main)) <= ROLLOVER_AT_BYTES) return null;
+  const to = rolloverCutoff();
+  const moving = main.filter(r=>r.date<=to);
+  if(!moving.length) return null;
+  const from = moving.reduce((a,r)=>r.date<a?r.date:a, moving[0].date);
+  // 1) 先にアーカイブを作る（ここで失敗しても本体は変更なし）
+  const binId = await binCreate(`arubaito-archive_${from}_${to}`, {records:moving});
+  return {entry:{binId, from, to, rev:1}, moving};
+}
+
+async function _cloudSaveImpl(){
+  let {main, byBin} = splitRecords();
+  // 変更のあったアーカイブを保存（読み込みに失敗したものは触らない）
+  const bumped = [];
+  for(const a of archives){
+    if(archiveBad[a.binId]) continue;
+    const json = JSON.stringify(byBin[a.binId]);
+    if(json === archiveSnap[a.binId]) continue;
+    await binPut(a.binId, {records: byBin[a.binId]});
+    archiveSnap[a.binId] = json; a.rev = (a.rev||1)+1; bumped.push(a.binId);
+  }
+  // 本体が大きければ古い記録をアーカイブへ
+  const roll = await maybeRollover(main);
+  const nextArchives = roll ? [...archives, roll.entry] : archives;
+  const nextMain = roll ? main.filter(r=>r.date>roll.entry.to) : main;
+  // 2) 本体を保存（成功したら archives を確定）
+  await binPut(FIXED_BIN_ID, {staffList, records:nextMain, adminPW, appSettings, archives:nextArchives});
+  if(roll){ archives = nextArchives; archiveSnap[roll.entry.binId] = JSON.stringify(roll.moving); }
+  return true;
+}
+
+/* ── JSONBin へデータ保存（失敗したら false を返し、画面に表示） ── */
 async function cloudSave(){
-  const cfg = getCfg();
+  const job = _saving.then(_cloudSaveImpl);
+  _saving = job.catch(()=>{});
   try{
-    await fetch(`${JSONBIN_BASE}/${cfg.binId}`,{
-      method:'PUT',
-      headers:{'Content-Type':'application/json','X-Master-Key': cfg.apiKey},
-      body: JSON.stringify({staffList, records, adminPW, appSettings})
-    });
-  }catch(e){ console.error('cloudSave:',e); }
+    await job;
+    updateCloudStatus(true);
+    return true;
+  }catch(e){
+    console.error('cloudSave:',e);
+    updateCloudStatus(false);
+    alert('⚠️ クラウドへの保存に失敗しました。\n'+(e.message||e)+'\n\n画面を再読み込みしてから、もう一度入力してください。');
+    return false;
+  }
 }
 
 const persist = () => cloudSave();
@@ -673,16 +795,16 @@ function startPolling(){
   clearInterval(_syncTimer);
   _syncTimer = setInterval(async ()=>{
     try{
-      const cfg = getCfg();
-      const r = await fetch(`${JSONBIN_BASE}/${cfg.binId}/latest`,{
-        headers:{'X-Master-Key': cfg.apiKey,'X-Bin-Meta':'false'}
-      });
-      if(!r.ok) return;
-      const data = await r.json();
-      staffList = data.staffList||[];
-      records   = data.records||[];
-      adminPW   = data.adminPW||'admin1234';
-      appSettings = Object.assign({busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0}, data.appSettings||{});
+      const data = await binGet(FIXED_BIN_ID);
+      const mainRecs = applyMain(data);
+      const list = data.archives || [];
+      // rev が変わっていないアーカイブは手元のものを使う
+      const {byBin} = splitRecords();
+      const keep = {};
+      for(const a of list){ const cur = archives.find(x=>x.binId===a.binId); if(cur && (cur.rev||1)===(a.rev||1)) keep[a.binId]=byBin[a.binId]||[]; }
+      archives = list;
+      const arc = await loadArchives(list, keep);
+      records = [...Object.values(arc).flat(), ...mainRecs];
       renderAll();
       if(document.getElementById('calendar')?.classList.contains('active')) renderCal();
     }catch(e){}
@@ -1104,8 +1226,13 @@ function addRecord(){
   const transport=parseInt(document.getElementById('ci-transport').value);
   if(!st||!date||!inT||!outT){alert('すべての項目を入力してください');return;}
   const r=calcPay(date,inT,outT,st.wage,transport);
-  records.push({staffId:sid,date,inT,outT,transport,...r,id:Date.now()});
-  cloudSave();renderAll();
+  const newId=Date.now();
+  records.push({staffId:sid,date,inT,outT,transport,...r,id:newId});
+  renderAll();
+  cloudSave().then(ok=>{
+    if(ok){ alert(`✅ 記録しました\n${st.name}　${date}\n合計: ${fY(r.totalPay)}`); }
+    else { records=records.filter(x=>x.id!==newId); renderAll(); }
+  });
   document.getElementById('ci-preview').style.display='none';
   document.getElementById('ci-in').value='';
   document.getElementById('ci-out').value='';
@@ -1113,7 +1240,6 @@ function addRecord(){
   document.getElementById('in-val').className='placeholder';
   document.getElementById('out-val').textContent='選択してください';
   document.getElementById('out-val').className='placeholder';
-  alert(`✅ 記録しました\n${st.name}　${date}\n合計: ${fY(r.totalPay)}`);
 }
 function removeRecord(id){if(!confirm('削除しますか？'))return;records=records.filter(r=>r.id!==id);cloudSave();renderAll()}
 function renderRecent(){
