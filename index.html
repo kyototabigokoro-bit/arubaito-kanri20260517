@@ -820,6 +820,9 @@ function updateCloudStatus(ok){
 }
 
 /* ── HELPERS ── */
+/* 端末の現地時刻（日本時間）で今日の日付 YYYY-MM-DD を返す。
+   toISOString() は世界標準時なので、日本時間の0〜9時は前日になってしまう */
+const localYMD=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const nd=d=>{const x=new Date(d);x.setDate(x.getDate()+1);return x.toISOString().slice(0,10)};
 
 /* 割増種別を返す: 'fri'|'sat'|'eve'|null
@@ -1025,7 +1028,7 @@ function changeMonth(d){
 function renderCal(){
   changeMonth._skip=true;
   document.getElementById('cal-month-label').textContent=`${calY}年${MN[calM]}`;
-  const today=new Date().toISOString().slice(0,10);
+  const today=localYMD();
   const fd=new Date(calY,calM,1).getDay(),dm=new Date(calY,calM+1,0).getDate(),dp=new Date(calY,calM,0).getDate();
   const byDate={};fRecs().forEach(r=>{if(!byDate[r.date])byDate[r.date]=[];byDate[r.date].push(r)});
   const g=document.getElementById('cal-grid');g.innerHTML='';
@@ -1274,7 +1277,7 @@ function renderRecent(){
 /* ── MONTHLY ── */
 function buildMOpts(){
   const sel=document.getElementById('month-sel');
-  const keys=new Set(records.map(r=>pKey(r.date)));keys.add(pKey(new Date().toISOString().slice(0,10)));
+  const keys=new Set(records.map(r=>pKey(r.date)));keys.add(pKey(localYMD()));
   sel.innerHTML=[...keys].sort().reverse().map(k=>`<option value="${k}">${pLabel(k)}</option>`).join('');
 }
 function renderMonthly(){
@@ -1659,7 +1662,7 @@ function renderStaffSelect(){
 /* ── DATA ── */
 function exportJSON(){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({staffList,records,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'}));
-  a.download=`kyuyo_backup_${new Date().toISOString().slice(0,10)}.json`;a.click();
+  a.download=`kyuyo_backup_${localYMD()}.json`;a.click();
 }
 function clearAll(){
   if(!confirm('すべてのデータを削除しますか？この操作は元に戻せません'))return;
@@ -1669,7 +1672,7 @@ function clearAll(){
 function renderAll(){renderStaffList();renderCiStoreFilter();renderStaffSelect();renderRecent();buildStaffSel();if(document.getElementById('monthly')?.classList.contains('active')){buildMOpts();renderMonthly();renderMonthlySummary();}}
 
 /* ── INIT：BIN IDが埋め込まれているので設定画面不要 ── */
-document.getElementById('ci-date').value = new Date().toISOString().slice(0,10);
+document.getElementById('ci-date').value = localYMD();
 
 (async()=>{
   // 祝日先読み
