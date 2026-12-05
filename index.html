@@ -929,7 +929,10 @@ function switchTab(tab,btn){
 }
 function buildStaffSel(){
   const sel=document.getElementById('staff-sel');
-  sel.innerHTML=staffList.length?staffList.map(s=>`<option value="${s.id}">${s.name}（${storeShort(s.store)}）</option>`).join(''):'<option value="">（スタッフが登録されていません）</option>';
+  const prev=sel.value;
+  const list=staffList.filter(s=>!s.retired);   // 退職者はプルダウンに出さない
+  sel.innerHTML=list.length?list.map(s=>`<option value="${s.id}">${s.name}（${storeShort(s.store)}）</option>`).join(''):'<option value="">（スタッフが登録されていません）</option>';
+  if(prev&&list.some(s=>String(s.id)===prev))sel.value=prev;   // 同期で再描画しても選択を保つ
 }
 function loginStaff(){
   const sid=parseInt(document.getElementById('staff-sel').value);
@@ -1452,7 +1455,8 @@ function openRecordEditModal(id){
   const r=records.find(x=>x.id===id);if(!r)return;
   document.getElementById('redit-id').value=id;
   const sel=document.getElementById('redit-staff');
-  sel.innerHTML=staffList.map(s=>`<option value="${s.id}">[${storeShort(s.store)}] ${s.name}</option>`).join('');
+  // 退職者は出さない（ただし、この記録のスタッフ本人は退職済みでも残す）
+  sel.innerHTML=staffList.filter(s=>!s.retired||s.id===r.staffId).map(s=>`<option value="${s.id}">[${storeShort(s.store)}] ${s.name}${s.retired?'（退職）':''}</option>`).join('');
   sel.value=r.staffId;
   document.getElementById('redit-date').value=r.date;
   document.getElementById('redit-in').value=r.inT;
@@ -1630,9 +1634,11 @@ function setCiStoreFilter(v,btn){
 }
 function renderStaffSelect(){
   const el=document.getElementById('ci-staff');
-  const list=_ciStoreFilter==='all'?staffList:staffList.filter(s=>s.store===_ciStoreFilter);
+  const prev=el.value;
+  const active=staffList.filter(s=>!s.retired);   // 退職者はプルダウンに出さない
+  const list=_ciStoreFilter==='all'?active:active.filter(s=>s.store===_ciStoreFilter);
   el.innerHTML=list.length?list.map(s=>`<option value="${s.id}">[${storeShort(s.store)}] ${s.name}</option>`).join(''):'<option value="">（該当スタッフなし）</option>';
-  if(me&&me.role==='staff'){el.value=me.staffId;el.disabled=true;}else{el.disabled=false;}
+  if(me&&me.role==='staff'){el.value=me.staffId;el.disabled=true;}else{el.disabled=false;if(prev&&list.some(s=>String(s.id)===prev))el.value=prev;}
 }
 
 /* ── DATA ── */
