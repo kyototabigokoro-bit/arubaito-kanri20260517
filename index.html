@@ -638,184 +638,160 @@ function getCfg(){ return { binId: FIXED_BIN_ID, apiKey: FIXED_API_KEY }; }
 function saveCfg(c){}
 
 /* ══════════════════════════════════════════════════════════
-   データ保存（JSONBin）
-   JSONBin 無料プランは 1 回の保存が 100KB まで。
-   本体 bin が大きくなったら、古い記録を「アーカイブ bin」へ自動で移し、
-   本体を常に小さく保つ（2026-12 修正：100KB 到達で保存不可になった件）。
-   ・本体 bin   : staffList / 直近の records / adminPW / appSettings / archives
-   ・アーカイブ : { records:[...] }  ← archives:[{binId,from,to,rev}] の日付範囲の記録
-   画面側の `records` は「本体 + 全アーカイブ」を合わせた全件のまま。
+   データ保存（Firebase Realtime Database）  2026-12 JSONBin から移行
+   保存場所：arubaito/
+     staffList   : スタッフ一覧（配列）
+     records/<id>: 出退勤記録 1件ずつ（id = 作成時刻）
+     adminPW / appSettings
+     meta        : 移行情報など
+   ・変更があった項目だけを送るので、容量上限や他端末の上書きの心配がない
+   ・他端末の変更はリアルタイムで反映（30秒ポーリングは廃止）
+   ・正社員ページ（seishain.html）と同じ Firebase プロジェクト
    ══════════════════════════════════════════════════════════ */
-const BIN_LIMIT_BYTES   = 100000;  // 無料プランの上限
-const ROLLOVER_AT_BYTES = 80000;   // 本体がこれを超えたら古い記録をアーカイブへ
-let archives     = [];             // [{binId, from, to, rev}]
-let archiveSnap  = {};             // binId -> 最後に読み書きした JSON（変更検知用）
-let archiveBad   = {};             // binId -> true（読み込み失敗。上書き禁止）
-let _saving      = Promise.resolve();
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyArd5epMsBzX5QbTJo1h--QwETxVsP5bxA",
+  authDomain: "arubaito-kanri.firebaseapp.com",
+  databaseURL: "https://arubaito-kanri-default-rtdb.firebaseio.com",
+  projectId: "arubaito-kanri",
+  storageBucket: "arubaito-kanri.firebasestorage.app",
+  messagingSenderId: "88259781094",
+  appId: "1:88259781094:web:c503459cf7b7ce9e5db627"
+};
+const DB_ROOT = 'arubaito';
+const DEFAULT_SETTINGS = {busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0};
+let fdb = null;           // firebase.database()
+let _synced = null;       // 最後にクラウドと一致していた状態（変更検知用）。null = 未接続
+let _connected = false;
+let _meta = {};
 
-const byteLen = o => new Blob([typeof o==='string'?o:JSON.stringify(o)]).size;
-const binHeaders = ()=>({'Content-Type':'application/json','X-Master-Key':FIXED_API_KEY});
+function loadScript(src){ return new Promise((res,rej)=>{ const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('読み込み失敗: '+src)); document.head.appendChild(s); }); }
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg||'タイムアウト')), ms))]);
+const toArr = v => Array.isArray(v) ? v.filter(x=>x!=null) : (v && typeof v==='object' ? Object.values(v) : []);
+const clean = v => JSON.parse(JSON.stringify(v));   // undefined を除く（Firebase は undefined 不可）
 
-async function binGet(id){
-  const r = await fetch(`${JSONBIN_BASE}/${id}/latest`,{headers:{'X-Master-Key':FIXED_API_KEY,'X-Bin-Meta':'false'}});
-  if(!r.ok) throw new Error('読み込み失敗 HTTP '+r.status);
-  return r.json();
-}
-async function binPut(id, body){
-  const json = JSON.stringify(body);
-  if(byteLen(json) > BIN_LIMIT_BYTES) throw new Error(`データが ${BIN_LIMIT_BYTES/1000}KB の上限を超えています（${Math.round(byteLen(json)/1000)}KB）`);
-  const r = await fetch(`${JSONBIN_BASE}/${id}`,{method:'PUT',headers:binHeaders(),body:json});
-  if(!r.ok){ let m=''; try{m=(await r.json()).message||'';}catch(e){} throw new Error(`保存失敗 HTTP ${r.status} ${m}`); }
-}
-async function binCreate(name, body){
-  const json = JSON.stringify(body);
-  if(byteLen(json) > BIN_LIMIT_BYTES) throw new Error('アーカイブが上限サイズを超えています');
-  const r = await fetch(JSONBIN_BASE,{method:'POST',headers:{...binHeaders(),'X-Bin-Private':'true','X-Bin-Name':name},body:json});
-  if(!r.ok){ let m=''; try{m=(await r.json()).message||'';}catch(e){} throw new Error(`アーカイブ作成失敗 HTTP ${r.status} ${m}`); }
-  const d = await r.json();
-  const id = d?.metadata?.id;
-  if(!id) throw new Error('アーカイブ作成失敗（IDが返りません）');
-  return id;
+async function initFirebase(){
+  if(fdb) return;
+  const V = '10.12.2';
+  await loadScript(`https://www.gstatic.com/firebasejs/${V}/firebase-app-compat.js`);
+  await loadScript(`https://www.gstatic.com/firebasejs/${V}/firebase-database-compat.js`);
+  if(!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+  fdb = firebase.database();
 }
 
-/* 記録を「どのアーカイブ／本体」に入れるかを日付で振り分け */
-function archiveOf(date){ return archives.find(a=>date>=a.from && date<=a.to) || null; }
-function splitRecords(){
-  const main=[], byBin={};
-  archives.forEach(a=>byBin[a.binId]=[]);
-  for(const r of records){ const a=archiveOf(r.date); if(a) byBin[a.binId].push(r); else main.push(r); }
-  return {main, byBin};
+function snapshotOf(){
+  const recs = {};
+  for(const r of records) recs[r.id] = JSON.stringify(r);
+  return {staffList: JSON.stringify(staffList), adminPW, appSettings: JSON.stringify(appSettings), records: recs};
 }
-const mainBody = (main)=>({staffList, records:main, adminPW, appSettings, archives});
-
-/* 本体から取り込む（cloudLoad / ポーリング共通） */
-function applyMain(data){
-  staffList = data.staffList || [];
-  adminPW   = data.adminPW   || 'admin1234';
-  appSettings = Object.assign({busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0}, data.appSettings||{});
-  return data.records || [];
-}
-async function loadArchives(list, keep){
-  // keep: binId -> records（rev が同じなら再取得しない）
-  const out = {};
-  await Promise.all(list.map(async a=>{
-    if(keep && keep[a.binId] && !archiveBad[a.binId]){ out[a.binId]=keep[a.binId]; return; }
-    try{
-      const d = await binGet(a.binId);
-      out[a.binId] = d.records || [];
-      archiveSnap[a.binId] = JSON.stringify(out[a.binId]);
-      delete archiveBad[a.binId];
-    }catch(e){
-      console.error('archive load:',a.binId,e);
-      archiveBad[a.binId] = true; out[a.binId] = [];
-    }
-  }));
-  return out;
+function applyData(v){
+  v = v || {};
+  staffList   = toArr(v.staffList);
+  records     = toArr(v.records);
+  adminPW     = v.adminPW || 'admin1234';
+  appSettings = Object.assign({}, DEFAULT_SETTINGS, v.appSettings||{});
+  _meta       = v.meta || {};
+  _synced     = snapshotOf();
 }
 
-/* ── JSONBin からデータ取得 ── */
+/* ── Firebase からデータ取得 ── */
 async function cloudLoad(){
   try{
-    const data = await binGet(FIXED_BIN_ID);
-    const mainRecs = applyMain(data);
-    archives = data.archives || [];
-    archiveSnap = {}; archiveBad = {};
-    const arc = await loadArchives(archives);
-    records = [...Object.values(arc).flat(), ...mainRecs];
-    if(Object.keys(archiveBad).length) alert('⚠️ 過去の記録（アーカイブ）の一部を読み込めませんでした。\n再読み込みしてください。（過去分は上書きしません）');
+    await initFirebase();
+    const snap = await withTimeout(fdb.ref(DB_ROOT).once('value'), 20000, '接続がタイムアウトしました');
+    if(!snap.child('meta/migratedAt').exists()) throw new Error('Firebase にデータがありません（未移行）');
+    applyData(snap.val());
     return true;
-  }catch(e){ console.error('cloudLoad:',e); return false; }
+  }catch(e){ console.error('cloudLoad:',e); _synced = null; return false; }
 }
 
-/* 本体が大きい場合、古い記録をアーカイブ bin に退避する。
-   残すのは「前の給与期間（締め日20日）の初日」以降の記録。 */
-function rolloverCutoff(){
-  const t = new Date(); t.setHours(0,0,0,0);
-  // 今日が属する期間の初日（21日）
-  let y=t.getFullYear(), m=t.getMonth();
-  if(t.getDate()<=20) m-=1;           // 今日が1〜20日なら前月21日始まり
-  m-=1;                                // さらに一つ前の期間の初日まで残す
-  const start = new Date(y, m, 21);
-  start.setDate(start.getDate()-1);    // その前日 = アーカイブに入れる最終日
-  const p=n=>String(n).padStart(2,'0');
-  return `${start.getFullYear()}-${p(start.getMonth()+1)}-${p(start.getDate())}`;
-}
-async function maybeRollover(main){
-  if(byteLen(mainBody(main)) <= ROLLOVER_AT_BYTES) return null;
-  const to = rolloverCutoff();
-  const moving = main.filter(r=>r.date<=to);
-  if(!moving.length) return null;
-  const from = moving.reduce((a,r)=>r.date<a?r.date:a, moving[0].date);
-  // 1) 先にアーカイブを作る（ここで失敗しても本体は変更なし）
-  const binId = await binCreate(`arubaito-archive_${from}_${to}`, {records:moving});
-  return {entry:{binId, from, to, rev:1}, moving};
-}
-
-async function _cloudSaveImpl(){
-  let {main, byBin} = splitRecords();
-  // 変更のあったアーカイブを保存（読み込みに失敗したものは触らない）
-  const bumped = [];
-  for(const a of archives){
-    if(archiveBad[a.binId]) continue;
-    const json = JSON.stringify(byBin[a.binId]);
-    if(json === archiveSnap[a.binId]) continue;
-    await binPut(a.binId, {records: byBin[a.binId]});
-    archiveSnap[a.binId] = json; a.rev = (a.rev||1)+1; bumped.push(a.binId);
-  }
-  // 本体が大きければ古い記録をアーカイブへ
-  const roll = await maybeRollover(main);
-  const nextArchives = roll ? [...archives, roll.entry] : archives;
-  const nextMain = roll ? main.filter(r=>r.date>roll.entry.to) : main;
-  // 2) 本体を保存（成功したら archives を確定）
-  await binPut(FIXED_BIN_ID, {staffList, records:nextMain, adminPW, appSettings, archives:nextArchives});
-  if(roll){ archives = nextArchives; archiveSnap[roll.entry.binId] = JSON.stringify(roll.moving); }
-  return true;
-}
-
-/* ── JSONBin へデータ保存（失敗したら false を返し、画面に表示） ── */
+/* ── Firebase へ保存：前回から変わった項目だけを送る ── */
 async function cloudSave(){
-  const job = _saving.then(_cloudSaveImpl);
-  _saving = job.catch(()=>{});
+  if(!_synced){
+    alert('⚠️ クラウドに接続できていないため保存できません。\n画面を再読み込みしてください。');
+    return false;
+  }
+  const cur = snapshotOf(), upd = {};
+  if(cur.staffList   !== _synced.staffList)   upd.staffList   = clean(staffList);
+  if(cur.adminPW     !== _synced.adminPW)     upd.adminPW     = adminPW;
+  if(cur.appSettings !== _synced.appSettings) upd.appSettings = clean(appSettings);
+  for(const id in cur.records)     if(cur.records[id] !== _synced.records[id]) upd['records/'+id] = JSON.parse(cur.records[id]);
+  for(const id in _synced.records) if(!(id in cur.records))                    upd['records/'+id] = null;
+  if(!Object.keys(upd).length) return true;
+  if(!_connected){
+    alert('⚠️ 通信がつながっていないため保存できませんでした。\n電波を確認してから、もう一度入力してください。');
+    revertLocal();
+    return false;
+  }
   try{
-    await job;
+    await withTimeout(fdb.ref(DB_ROOT).update(upd), 20000, 'TIMEOUT');
+    _synced = cur;
     updateCloudStatus(true);
     return true;
   }catch(e){
+    if(e.message==='TIMEOUT'){
+      // 送信は Firebase が自動で続ける（取り消すと二重入力になるため、そのまま扱う）
+      _synced = cur;
+      alert('⏳ 通信が遅れています。記録は通信が回復しだい自動で送信されます。\nしばらく画面を閉じないでください。');
+      return true;
+    }
     console.error('cloudSave:',e);
     updateCloudStatus(false);
     alert('⚠️ クラウドへの保存に失敗しました。\n'+(e.message||e)+'\n\n画面を再読み込みしてから、もう一度入力してください。');
+    revertLocal();
     return false;
   }
+}
+/* 保存できなかった変更を取り消して、クラウドの状態に戻す */
+function revertLocal(){
+  if(!_synced) return;
+  staffList   = JSON.parse(_synced.staffList);
+  adminPW     = _synced.adminPW;
+  appSettings = JSON.parse(_synced.appSettings);
+  records     = Object.values(_synced.records).map(s=>JSON.parse(s));
+  try{ renderAll(); }catch(e){}
 }
 
 const persist = () => cloudSave();
 
-/* ── 30秒ごとに他端末の変更を取得 ── */
+/* ── 他端末の変更をリアルタイムで受け取る（関数名は従来のまま） ── */
 function startPolling(){
-  clearInterval(_syncTimer);
-  _syncTimer = setInterval(async ()=>{
-    try{
-      const data = await binGet(FIXED_BIN_ID);
-      const mainRecs = applyMain(data);
-      const list = data.archives || [];
-      // rev が変わっていないアーカイブは手元のものを使う
-      const {byBin} = splitRecords();
-      const keep = {};
-      for(const a of list){ const cur = archives.find(x=>x.binId===a.binId); if(cur && (cur.rev||1)===(a.rev||1)) keep[a.binId]=byBin[a.binId]||[]; }
-      archives = list;
-      const arc = await loadArchives(list, keep);
-      records = [...Object.values(arc).flat(), ...mainRecs];
-      renderAll();
-      if(document.getElementById('calendar')?.classList.contains('active')) renderCal();
-    }catch(e){}
-  }, 30000);
+  if(!fdb) return;
+  fdb.ref('.info/connected').on('value', s=>{ _connected = !!s.val(); updateCloudStatus(_connected); });
+  fdb.ref(DB_ROOT).on('value', snap=>{
+    if(!snap.exists()) return;
+    applyData(snap.val());
+    renderAll();
+    if(document.getElementById('calendar')?.classList.contains('active')) renderCal();
+  }, e=>console.error('listen:',e));
+  setTimeout(importStragglers, 3000);
+}
+
+/* ── 移行直後の取りこぼし回収（2026年12月末まで）──
+   画面を開きっぱなしの古い端末は、更新前のアプリのまま旧保存先（JSONBin）に書き込む。
+   移行後に旧保存先へ追加された記録だけを Firebase に取り込む（1件につき1回だけ）。 */
+async function importStragglers(){
+  try{
+    if(new Date() > new Date('2027-01-01T00:00:00+09:00')) return;
+    const since = Number(_meta.migratedAt||0); if(!since || !_synced) return;
+    const r = await fetch(`${JSONBIN_BASE}/${FIXED_BIN_ID}/latest`,{headers:{'X-Master-Key':FIXED_API_KEY,'X-Bin-Meta':'false'}});
+    if(!r.ok) return;
+    const old = await r.json();
+    const done = _meta.imported || {};
+    const have = new Set(records.map(x=>String(x.id)));
+    const upd = {};
+    for(const rec of (old.records||[])){
+      const id = String(rec.id);
+      if(Number(rec.id) > since && !have.has(id) && !done[id]){ upd['records/'+id] = clean(rec); upd['meta/imported/'+id] = true; }
+    }
+    if(Object.keys(upd).length){ await fdb.ref(DB_ROOT).update(upd); console.log('旧保存先から取り込み:', Object.keys(upd).length/2, '件'); }
+  }catch(e){ console.warn('importStragglers:', e); }
 }
 
 function updateCloudStatus(ok){
   const el = document.getElementById('cloud-status');
   if(!el) return;
   el.innerHTML = ok
-    ? '🟢 <strong>クラウド同期中</strong> — 全端末でリアルタイム共有'
+    ? '🟢 <strong>クラウド同期中</strong>（Firebase）— 全端末でリアルタイム共有'
     : '🔴 <strong>接続失敗</strong> — ネットワークを確認してください';
 }
 
@@ -1671,7 +1647,7 @@ function clearAll(){
 
 function renderAll(){renderStaffList();renderCiStoreFilter();renderStaffSelect();renderRecent();buildStaffSel();if(document.getElementById('monthly')?.classList.contains('active')){buildMOpts();renderMonthly();renderMonthlySummary();}}
 
-/* ── INIT：BIN IDが埋め込まれているので設定画面不要 ── */
+/* ── INIT：Firebase に接続して読み込み ── */
 document.getElementById('ci-date').value = localYMD();
 
 (async()=>{
