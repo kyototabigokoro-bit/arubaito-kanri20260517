@@ -165,7 +165,24 @@ tr.wkend td:first-child{color:var(--red)}
 
 @media(max-width:900px){.punch,.g2{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.sync{display:none}.topin .brand{display:none}.who{font-size:22px;white-space:nowrap}.big{font-size:60px}.demo{font-size:16px}}
+/* payslip */
+.slipg{display:grid;gap:14px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin-top:10px}
+.slipt{font-size:20px}
+.slipt caption{text-align:left;font-weight:900;font-size:19px;color:var(--on);background:var(--green);padding:4px 10px;border-radius:var(--rs) var(--rs) 0 0}
+.slipt.ded caption{background:var(--ink2)}
+.slipt.att caption{background:var(--blue)}
+.slipt td{padding:6px 10px}
+.slipt td small{display:block;font-size:16px;color:var(--ink3);font-family:'Zen Kaku Gothic New',sans-serif;white-space:normal}
+.slipt tr.tot td{font-weight:900;border-top:2px solid var(--ink3);border-bottom:0}
+.slipt tr.neg td.n{color:var(--red)}
+.slipnet{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:14px;padding:12px 16px;border-radius:var(--rs);background:var(--green-pale);color:var(--green)}
+.slipnet b{font-family:'DM Mono',monospace;font-size:40px;font-weight:500}
+.g2w{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+@media(max-width:900px){.g2w{grid-template-columns:minmax(0,1fr)}}
+.fx{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+@media(max-width:600px){.fx{grid-template-columns:minmax(0,1fr)}}
 @media print{.top,.tabs,.btn,.demo{display:none!important}body{background:#fff}.card{border:0}}
+@media print{body.printslip #main *{visibility:hidden}body.printslip #slip,body.printslip #slip *{visibility:visible}body.printslip #slip{position:absolute;left:0;top:0;width:100%}}
 </style>
 </head>
 <body>
@@ -237,7 +254,7 @@ const NIGHT = [[0,300],[1320,1740],[2760,3180]]; // 22:00〜翌5:00（分・勤�
 const DOW = ['日','月','火','水','木','金','土'];
 
 let DB = {}, me = null, tab = null, setPath = null, deferred = false, modalYes = null;
-const ui = {period:null, emp:null, lemp:null};
+const ui = {period:null, emp:null, lemp:null, pemp:null};
 const isDemo = !FIREBASE_CONFIG;
 
 /* ── utils ── */
@@ -295,9 +312,15 @@ function dayCalc(r, now){ if(!r || r.in == null || (r.out == null && now == null
   const night = segs.reduce((t,[a,z]) => t + NIGHT.reduce((u,[p,q]) => u + Math.max(0, Math.min(z,q) - Math.max(a,p)), 0), 0);
   const brkShort = (work > 480 && brk < 60) || (work > 360 && brk < 45);
   return {work, brk, night, brkShort}; }
-/* 日8h超＝法定外残業、週40h超（日の8h以内部分の累計）＝週の法定外残業、休日労働は別枠 */
+/* 時間外の判定（設定で切替）
+   henkei：1か月単位の変形労働時間制。変形期間（締め期間）全体の実働が「週の法定時間×暦日数÷7」の総枠を超えた分を時間外とする
+   std   ：日8h超＋週40h（44h）超（日の8h以内部分の累計）
+   どちらも法定休日の労働（休日労働）は別枠 */
+const weekLim = () => +(S().weekLimit ?? 44) === 40 ? 40 : 44;   // 週の法定労働時間（特例措置対象事業場は44時間）
+const isHenkei = () => (S().otMode ?? 'henkei') !== 'std';
 function calcRange(emp, from, to){
   const ws = +(S().weekStart ?? 0), sched = Math.round((emp.schedHours ?? 8)*60), a = att(emp.id), out = {};
+  const WL = weekLim()*60, HK = isHenkei();
   const d0 = parseD(from); d0.setDate(d0.getDate() - ((d0.getDay()-ws+7)%7));
   let cur = ymd(d0), cum = 0; const lim = today();
   while(cur <= to){
@@ -305,8 +328,9 @@ function calcRange(emp, from, to){
     const r = a[cur], c = dayCalc(r);
     if(c){ let dOT = 0, wOT = 0, legalIn = 0, hol = 0;
       if(r.hol) hol = c.work;
+      else if(HK){ /* 変形期間全体で判定（summarize） */ }
       else { const base = Math.min(c.work, 480); dOT = c.work - base;
-        if(cum + base > 2400) wOT = cum + base - Math.max(cum, 2400);
+        if(cum + base > WL) wOT = cum + base - Math.max(cum, WL);
         cum += base; legalIn = Math.max(0, base - wOT - sched); }
       if(cur >= from) out[cur] = {...c, dOT, wOT, ot: dOT+wOT, legalIn, hol, r};
     } else if(r && r.in != null && cur >= from) out[cur] = {open: cur < lim, live: cur >= addDays(lim,-1), r};
@@ -319,8 +343,15 @@ function summarize(emp, key){
   for(const v of Object.values(days)){
     if(v.open){ s.miss++; continue; } if(v.work == null) continue;
     s.days++; s.work += v.work; s.ot += v.ot; s.legalIn += v.legalIn; s.night += v.night; s.hol += v.hol; if(v.hol) s.holDays++; if(v.brkShort) s.brkShort++; }
-  s.over60 = Math.max(0, s.ot - 3600);
   s.leave = leaves().filter(l => l.emp === emp.id && l.status === 'approved' && l.date >= from && l.date <= to).reduce((t,l) => t + +l.amt, 0);
+  if(isHenkei()){
+    /* 総枠＝週の法定時間×暦日数÷7（分未満切捨て）。所定＝(月の所定労働日数−有給日数)×1日の所定時間 */
+    const cal = diffDays(from, to) + 1, normal = s.work - s.hol;
+    s.cap = Math.floor(weekLim()*60*cal/7); s.cal = cal;
+    s.sched = Math.max(0, (+(emp.pay||{}).workDays || 25) - s.leave) * Math.round((emp.schedHours ?? 8)*60);
+    s.ot = Math.max(0, normal - s.cap);
+    s.legalIn = Math.max(0, Math.min(normal, s.cap) - s.sched); }
+  s.over60 = Math.max(0, s.ot - 3600);
   return {s, days, from, to}; }
 
 /* ── 有給計算：自動付与・古い付与分から消化（FIFO）・2年時効・年5日義務 ── */
@@ -389,6 +420,63 @@ function yearTable(li){
 const leaveLabel = l => l.amt == 1 ? '全日' : l.half === 'pm' ? '午後半休' : '午前半休';
 const leaveToday = (id, d = today()) => leaves().find(l => l.emp === id && l.date === d && l.status === 'approved');
 
+/* ── 給与計算 ──
+   時間給＝（基本給＋割増の基礎に含む手当）÷（月の所定労働日数×1日の所定時間）、1円未満四捨五入
+   社会保険（本人負担）＝標準報酬月額×料率÷2、50銭以下切捨て・50銭超切上げ
+   雇用保険＝賃金総額（通勤手当・家族手当を含む）×本人料率
+   所得税＝国税庁「月額表の甲欄を適用する給与等に対する税額の電算機計算の特例」（支給日の年で令和8年分／令和9年分を切替）
+   A＝社会保険料等控除後の課税給与（非課税の通勤手当・年末調整還付金は除く） */
+const PAY_DEF = {kenpo:9.89, kaigo:1.62, kosei:18.3, kodomo:0.23, koyo:0.5, ot:1.25, ot60:1.5, night:0.25, hol:1.35, legalIn:1, payDay:25, payNext:0};
+const PR = () => { const p = {...PAY_DEF}; for(const [k,v] of Object.entries(S().pay||{})) if(v !== '' && v != null && !isNaN(+v)) p[k] = +v; return p; };
+const fix6 = x => Math.round(x*1e6)/1e6;
+const r50 = x => { x = fix6(x); const f = Math.floor(x); return x - f > .5 ? f+1 : f; };   // 50銭以下切捨て
+const yenR = x => Math.round(fix6(x));                                                     // 50銭以上切上げ
+const num = n => Math.round(n||0).toLocaleString('ja-JP');
+const hh = m => m ? `${Math.floor(m/60)}:${pad(Math.round(m%60))}` : '0:00';
+function wTax(A, deps, year){
+  if(A <= 0) return 0;
+  const r9 = year >= 2027;
+  const k1 = Math.ceil(fix6(A <= (r9 ? 169444 : 158333) ? (r9 ? 57500 : 54167) : A <= 299999 ? A*.3+6667 : A <= 549999 ? A*.2+36667 : A <= 708330 ? A*.1+91667 : 162500));
+  const k3 = A <= 2120833 ? (r9 ? 51667 : 48334) : A <= 2162499 ? 40000 : A <= 2204166 ? 26667 : A <= 2245833 ? 13334 : 0;
+  const B = Math.max(0, A - k1 - 31667*(+deps||0) - k3);
+  const t = B <= 162500 ? B*.05105 : B <= 275000 ? B*.1021-8296 : B <= 579166 ? B*.2042-36374 : B <= 750000 ? B*.23483-54113
+    : B <= 1500000 ? B*.33693-130688 : B <= 3333333 ? B*.4084-237893 : B*.45945-408061;
+  return Math.max(0, Math.round(t/10)*10); }
+function payDate(key){ const p = PR(), endKey = periodRange(key)[1].slice(0,7);   // 締め日の属する月が基準
+  const [y,m] = shiftPeriod(endKey, p.payNext ? 1 : 0).split('-').map(Number);
+  return `${y}-${pad(m)}-${pad(Math.min(p.payDay || 25, new Date(y, m, 0).getDate()))}`; }
+const payAdj = (key, id) => ((DB.payroll||{})[key]||{})[id] || {};
+const ovr = v => v != null && v !== '';
+function payCalc(emp, key, live){
+  const adj = payAdj(key, emp.id);
+  if(adj.fixed && !live) return {...adj.fixed, fixed:true, fixedAt: adj.fixedAt};
+  const p = PR(), pay = emp.pay || {}, {s} = summarize(emp, key);
+  const wd = +pay.workDays || 25, sh = +(emp.schedHours ?? 8), monthH = wd*sh;
+  const base = +pay.base||0, pos = +pay.posAllow||0, fam = +pay.familyAllow||0, com = +pay.commute||0;
+  const hourly = monthH ? Math.round((base+pos)/monthH) : 0;
+  const otM = s.ot - s.over60, ot60M = s.over60;
+  const otN = yenR(hourly*p.ot*otM/60), ot60 = yenR(hourly*p.ot60*ot60M/60), night = yenR(hourly*p.night*s.night/60),
+        hol = yenR(hourly*p.hol*s.hol/60), legalIn = p.legalIn ? yenR(hourly*p.legalIn*s.legalIn/60) : 0;
+  const otPay = otN + ot60 + night + hol + legalIn;
+  const absentDays = +adj.absent||0, absent = absentDays ? yenR((base+pos)/wd*absentDays) : 0;
+  const otherPay = +adj.otherPay||0, nencho = +adj.nencho||0;
+  const taxable = base + pos + fam + otPay + otherPay - absent;
+  const gross = taxable + com + nencho;
+  const std = +pay.stdPay||0, sha = pay.shakai !== false && std > 0, half = r => sha ? r50(std*r/100/2) : 0;
+  const kenpo = half(p.kenpo), kaigo = pay.kaigo ? half(p.kaigo) : 0, kosei = half(p.kosei), kodomo = half(p.kodomo);
+  const koyo = pay.koyo !== false ? r50((taxable + com)*p.koyo/100) : 0;
+  const shaho = kenpo + kaigo + kosei + kodomo + koyo;
+  const pd = payDate(key), taxAuto = wTax(taxable - shaho, pay.deps, +pd.slice(0,4));
+  const tax = ovr(adj.tax) ? +adj.tax : taxAuto, jumin = ovr(adj.jumin) ? +adj.jumin : +pay.jumin||0;
+  const rent = +adj.rent||0, otherDed = +adj.otherDed||0;
+  const ded = shaho + tax + jumin + rent + otherDed;
+  return {name: emp.name, store: emp.store, grade: pay.grade||'', wd, sh, monthH, hourly, days: s.days, leave: s.leave, miss: s.miss,
+    otM, ot60M, cap: s.cap ?? null, cal: s.cal ?? null, workM: s.work - s.hol, schedM: s.sched ?? null, nightM: s.night, holM: s.hol, legalInM: s.legalIn, rates: {ot:p.ot, ot60:p.ot60, night:p.night, hol:p.hol, legalIn:p.legalIn},
+    base, pos, posLabel: pay.posLabel || '役職手当', fam, com, otN, ot60, night, hol, legalIn, otPay, absentDays, absent,
+    otherPay, otherPayLabel: adj.otherPayLabel || 'その他支給', nencho, taxable, gross, std, deps: +pay.deps||0,
+    kenpo, kaigo, kosei, kodomo, koyo, shaho, taxAuto, tax, taxOv: ovr(adj.tax), jumin, juminOv: ovr(adj.jumin),
+    rent, otherDed, otherDedLabel: adj.otherDedLabel || 'その他控除', ded, net: gross - ded, payDate: pd, setup: base > 0}; }
+
 /* ── 打刻状態 ── */
 const nowRel = date => Math.floor((Date.now() - parseD(date).getTime())/60000);
 function openDate(id){ const a = att(id), t = today(), y = addDays(t,-1);
@@ -437,8 +525,10 @@ document.addEventListener('focusout', () => setTimeout(() => { if(deferred && !$
 async function seed(){
   const t = today(), db = {settings:{closingDay:20, weekStart:0, otAlert:45}, employees:{}, attendance:{}, leaves:{}};
   const E = [
-    {id:'e1', name:'山田 健太', store:STORES[0], hireDate:'2021-04-01', schedHours:8, pin:'1111', off:[2,3], leaveStart:'2025-10-01'},
-    {id:'e2', name:'佐藤 美咲', store:STORES[1], hireDate:'2025-10-01', schedHours:8, pin:'2222', off:[1,4]},
+    {id:'e1', name:'山田 健太', store:STORES[0], hireDate:'2021-04-01', schedHours:8, pin:'1111', off:[2,3], leaveStart:'2025-10-01',
+      pay:{base:267000, grade:'30等級', stdPay:260000, kaigo:true, koyo:true, shakai:true, jumin:5600, workDays:25}},
+    {id:'e2', name:'佐藤 美咲', store:STORES[1], hireDate:'2025-10-01', schedHours:8, pin:'2222', off:[1,4],
+      pay:{base:248000, grade:'28等級', familyAllow:15000, commute:11000, stdPay:260000, kaigo:true, koyo:true, shakai:true, jumin:9300, workDays:25}},
     {id:'e3', name:'中村 大輔', store:STORES[0], hireDate:'2019-07-16', schedHours:7.5, pin:'3333', off:[0,3], leaveStart:'2026-01-01',
       manual:{m1:{date:'2025-01-16', days:18, usedBefore:9, note:'管理開始前の付与分（移行）'}}}];
   let s = 11; const rnd = () => (s = s*16807 % 2147483647) / 2147483647;
@@ -491,10 +581,10 @@ function render(){
   who.className = 'who' + (me.role === 'admin' ? ' adm' : '');
   const pend = leaves().filter(l => l.status === 'pending').length;
   const T = me.role === 'admin'
-    ? [['home','ホーム'],['att','勤怠'],['leave','有給'],['req','申請' + (pend ? `<span class="badge">${pend}</span>` : '')],['set','社員・設定']]
+    ? [['home','ホーム'],['att','勤怠'],['pay','給与'],['leave','有給'],['req','申請' + (pend ? `<span class="badge">${pend}</span>` : '')],['set','社員・設定']]
     : [['punch','打刻'],['att','勤怠'],['leave','有給']];
   $('#tabs').innerHTML = T.map(([k,l]) => `<button class="tab${tab === k ? ' on' : ''}" data-act="tab" data-t="${k}">${l}</button>`).join('');
-  const V = me.role === 'admin' ? {home:A_home, att:A_att, leave:A_leave, req:A_req, set:A_set} : {punch:E_punch, att:E_att, leave:E_leave};
+  const V = me.role === 'admin' ? {home:A_home, att:A_att, pay:A_pay, leave:A_leave, req:A_req, set:A_set} : {punch:E_punch, att:E_att, leave:E_leave};
   $('#main').innerHTML = V[tab]();
   tick(); }
 
@@ -567,7 +657,7 @@ function statCards(s){
   return `<div class="g">
     <div class="card stat"><div class="k">出勤日数</div><div class="v">${s.days}<small>日</small></div><div class="d">有給 ${dayStr(s.leave)}日${s.holDays ? `・休日労働 ${s.holDays}日` : ''}</div></div>
     <div class="card stat"><div class="k">実働時間</div><div class="v">${dur(s.work)}</div><div class="d">法内残業 ${dur(s.legalIn)}</div></div>
-    <div class="card stat ${s.ot >= alertH*60 ? 'danger' : s.ot >= alertH*60*.8 ? 'warn' : ''}"><div class="k">時間外（法定外）</div><div class="v">${dur(s.ot)}</div><div class="d">${s.over60 ? `うち60時間超 ${dur(s.over60)}` : `月${alertH}時間で警告`}</div></div>
+    <div class="card stat ${s.ot >= alertH*60 ? 'danger' : s.ot >= alertH*60*.8 ? 'warn' : ''}"><div class="k">時間外（法定外）</div><div class="v">${dur(s.ot)}</div><div class="d">${s.over60 ? `うち60時間超 ${dur(s.over60)}` : s.cap != null ? `総枠 ${dur(s.cap)} を超えた分` : `月${alertH}時間で警告`}</div></div>
     <div class="card stat"><div class="k">深夜（22〜5時）</div><div class="v">${dur(s.night)}</div><div class="d">${s.hol ? `休日労働 ${dur(s.hol)}` : '　'}</div></div>
   </div>`; }
 const pnav = () => `<div class="pnav"><button class="btn sm" data-act="per" data-n="-1">‹ 前月</button><span class="lbl">${periodLabel(ui.period)}</span><button class="btn sm" data-act="per" data-n="1">次月 ›</button>${ui.period !== periodOf(today()) ? '<button class="btn sm" data-act="per" data-n="0">今月</button>' : ''}</div>`;
@@ -673,7 +763,7 @@ function A_att(){
   if(!ui.emp || !list.find(e => e.id === ui.emp)) ui.emp = list[0].id;
   const sums = list.map(e => ({e, ...summarize(e, ui.period)})), alertH = +(S().otAlert ?? 45);
   const sel = sums.find(x => x.e.id === ui.emp);
-  return `<h1>勤怠集計</h1><p class="lead">時間外は「1日8時間超」と「週40時間超」の法定外残業です。休日労働にチェックした日は時間外とは別に集計します。</p>
+  return `<h1>勤怠集計</h1><p class="lead">${isHenkei() ? `1か月単位の変形労働時間制（週${weekLim()}時間）：変形期間全体の実働が総枠（週${weekLim()}時間×暦日数÷7）を超えた分を時間外とします。日ごとの欄には時間外を出しません。` : `時間外は「1日8時間超」と「週${weekLim()}時間超」の法定外残業です。`}休日労働にチェックした日は時間外とは別に集計します。</p>
   ${pnav()}
   <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">全社員</h2><span class="sp"></span><button class="btn sm" data-act="csvMonth">月次集計CSV</button></div>
     <div class="scroll"><table class="stack"><thead><tr><th>社員</th><th class="n">出勤日数</th><th class="n">実働</th><th class="n">時間外</th><th class="n">60h超</th><th class="n">深夜</th><th class="n">休日労働</th><th class="n">有給</th><th>注意</th></tr></thead><tbody>
@@ -684,6 +774,86 @@ function A_att(){
   <div class="row" style="margin:20px 0 10px"><h2 style="margin:0">${esc(sel.e.name)} の明細</h2><span class="sp"></span><button class="btn sm" data-act="csvDays">明細CSV</button></div>
   ${statCards(sel.s)}
   <div class="card">${dayTable(sel.e, sel, true)}</div>`; }
+
+/* ── 管理者：給与 ── */
+function slipHTML(c, key){
+  const [f,t] = periodRange(key), R = c.rates || {};
+  const tr = (l, v, note, cls = '') => `<tr class="${cls}"><td>${l}${note ? `<small>${note}</small>` : ''}</td><td class="n">${v}</td></tr>`;
+  const attRows = [
+    tr('所定労働日数', `${c.wd}日`), tr('所定労働時間', `${dayStr(c.monthH)}h`, `${c.wd}日×${dayStr(c.sh)}h`),
+    tr('時間給', `${num(c.hourly)}円`, c.pos ? `（基本給＋${esc(c.posLabel)}）÷${dayStr(c.monthH)}h` : `基本給÷${dayStr(c.monthH)}h`),
+    tr('出勤日数', `${c.days}日`, c.leave ? `有給 ${dayStr(c.leave)}日` : ''),
+    c.cap != null ? tr('実働時間', hh(c.workM), `休日労働を除く・所定 ${hh(c.schedM)}`) : '',
+    tr('時間外労働時間', hh(c.otM), c.cap != null ? `変形期間の総枠 ${hh(c.cap)}（${c.cal}日）超・×${R.ot}` : `×${R.ot}`), c.ot60M ? tr('うち月60時間超', hh(c.ot60M), `×${R.ot60}`) : '',
+    tr('深夜労働時間数', hh(c.nightM), `22〜5時・＋${R.night}`), tr('休日労働時間数', hh(c.holM), `法定休日・×${R.hol}`),
+    R.legalIn ? tr('法内残業', hh(c.legalInM), c.cap != null ? `所定超〜総枠・×${R.legalIn}` : `所定超〜8h・×${R.legalIn}`) : ''].join('');
+  const otNote = [c.otN && `時間外 ${num(c.otN)}`, c.ot60 && `60h超 ${num(c.ot60)}`, c.night && `深夜 ${num(c.night)}`, c.hol && `休日 ${num(c.hol)}`, c.legalIn && `法内 ${num(c.legalIn)}`].filter(Boolean).join('・');
+  const payRows = [tr('基本給', num(c.base)), c.pos ? tr(esc(c.posLabel), num(c.pos)) : '', tr('通勤手当', num(c.com), '非課税'), tr('家族手当', num(c.fam)),
+    tr('時間外労働賃金', num(c.otPay), otNote), c.absent ? tr('欠勤控除', '−' + num(c.absent), `${dayStr(c.absentDays)}日`, 'neg') : '',
+    c.otherPay ? tr(esc(c.otherPayLabel), num(c.otherPay)) : '', c.nencho ? tr(c.nencho < 0 ? '年末調整不足額' : '年末調整還付金', num(c.nencho), '', c.nencho < 0 ? 'neg' : '') : '',
+    tr('支給額合計', num(c.gross), '', 'tot')].join('');
+  const dedRows = [tr('健康保険料', num(c.kenpo), c.std ? `標準報酬 ${num(c.std)}円` : ''), tr('介護保険料', num(c.kaigo)), tr('厚生年金', num(c.kosei)),
+    tr('雇用保険料', num(c.koyo)), tr('所得税', num(c.tax), c.taxOv ? `手入力（自動計算 ${num(c.taxAuto)}）` : `甲欄・扶養${c.deps}人`), tr('住民税', num(c.jumin)),
+    tr('子ども・子育て支援金', num(c.kodomo)), c.rent ? tr('家賃前払', num(c.rent)) : '', c.otherDed ? tr(esc(c.otherDedLabel), num(c.otherDed)) : '',
+    tr('控除額合計', num(c.ded), '', 'tot')].join('');
+  return `<div class="card" id="slip">
+    <div class="row"><h2 style="margin:0">給与明細書</h2><span class="sp"></span>${c.fixed ? '<span class="pill p-ok">確定済</span>' : '<span class="pill p-amber">未確定</span>'}</div>
+    <div style="font-size:22px;font-weight:700;margin-top:6px">${esc(c.name)} 様<span class="muted" style="font-weight:500">　${esc(c.store)}${c.grade ? `・${esc(c.grade)}` : ''}</span></div>
+    <div class="muted">対象期間 ${ymdJ(f)}〜${ymdJ(t)}・支給日 ${ymdJ(c.payDate)}</div>
+    <div class="slipg">
+      <table class="slipt att"><caption>勤怠</caption><tbody>${attRows}</tbody></table>
+      <table class="slipt"><caption>支給</caption><tbody>${payRows}</tbody></table>
+      <table class="slipt ded"><caption>控除</caption><tbody>${dedRows}</tbody></table>
+    </div>
+    <div class="slipnet"><span style="font-weight:900;font-size:22px">差引支給額</span><b>¥${num(c.net)}</b></div>
+  </div>`; }
+function A_pay(){
+  const key = ui.period, list = emps().filter(e => !e.retired || payAdj(key, e.id).fixed || Object.keys(att(e.id)).some(d => d >= periodRange(key)[0]));
+  if(!list.length) return '<h1>給与計算</h1><div class="card empty">社員を登録してください（社員・設定）。</div>';
+  if(!ui.pemp || !list.find(e => e.id === ui.pemp)) ui.pemp = list[0].id;
+  const rows = list.map(e => ({e, c: payCalc(e, key)})), sel = rows.find(x => x.e.id === ui.pemp), c = sel.c, adj = payAdj(key, sel.e.id);
+  const tot = k => rows.reduce((t,x) => t + (x.c[k]||0), 0), unfixed = rows.filter(x => !x.c.fixed && x.c.setup).length;
+  const p = PR(), ps = S().pay || {};
+  const fin = (n, l, v, ph, extra = '') => `<div class="f"><label for="pa-${n}">${l}</label><input id="pa-${n}" name="${n}" type="number" step="1" inputmode="numeric" value="${esc(v ?? '')}" placeholder="${esc(ph ?? '')}" ${c.fixed ? 'disabled' : ''} ${extra}></div>`;
+  const rf = (n, l, step = .01) => `<div class="f"><label for="pr-${n}">${l}</label><input id="pr-${n}" name="${n}" type="number" step="${step}" min="0" value="${esc(ps[n] ?? '')}" placeholder="${PAY_DEF[n]}"></div>`;
+  return `<h1>給与計算</h1><p class="lead">勤怠の締め期間（${periodLabel(key)}）の時間外・深夜・休日労働から計算します。確定すると、その月の明細が固定されます。</p>
+  ${pnav()}
+  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">全社員</h2><span class="sp"></span>${unfixed ? `<button class="btn sm" data-act="payFixAll">未確定 ${unfixed}名をまとめて確定</button>` : ''}<button class="btn sm" data-act="csvPay">給与台帳CSV</button></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>社員</th><th class="n">基本給</th><th class="n">時間外等</th><th class="n">支給合計</th><th class="n">控除合計</th><th class="n">差引支給額</th><th>状態</th></tr></thead><tbody>
+    ${rows.map(({e,c}) => `<tr class="click ${e.id === ui.pemp ? 'sel' : ''}" data-act="selPemp" data-id="${esc(e.id)}"><td data-l="社員"><b>${esc(e.name)}</b></td>
+      <td class="n" data-l="基本給">${num(c.base)}</td><td class="n" data-l="時間外等">${num(c.otPay)}</td><td class="n" data-l="支給合計">${num(c.gross)}</td><td class="n" data-l="控除合計">${num(c.ded)}</td><td class="n" data-l="差引支給額"><b>${num(c.net)}</b></td>
+      <td data-l="状態">${!c.setup ? '<span class="pill p-red">給与設定なし</span>' : c.fixed ? '<span class="pill p-ok">確定</span>' : '<span class="pill p-amber">未確定</span>'}${c.miss ? ` <span class="pill p-red">打刻漏れ${c.miss}</span>` : ''}</td></tr>`).join('')}
+    <tr><td data-l="合計"><b>合計</b></td><td class="n" data-l="基本給">${num(tot('base'))}</td><td class="n" data-l="時間外等">${num(tot('otPay'))}</td><td class="n" data-l="支給合計">${num(tot('gross'))}</td><td class="n" data-l="控除合計">${num(tot('ded'))}</td><td class="n" data-l="差引支給額"><b>${num(tot('net'))}</b></td><td></td></tr>
+    </tbody></table></div></div>
+  ${!c.setup ? `<div class="alert danger"><b>${esc(sel.e.name)}</b><span>基本給などの給与設定がまだです。「給与設定」から入力してください。</span></div>` : ''}
+  ${c.miss && !c.fixed ? `<div class="alert danger"><b>${esc(sel.e.name)}</b><span>退勤の打刻漏れが ${c.miss}日 あり、その日の時間は計算に入っていません。勤怠タブで修正してから確定してください。</span></div>` : ''}
+  <div class="row" style="margin:20px 0 10px"><h2 style="margin:0">${esc(sel.e.name)} の明細</h2><span class="sp"></span>
+    <button class="btn sm" data-act="editPay" data-id="${esc(sel.e.id)}">給与設定</button><button class="btn sm" data-act="printSlip">明細を印刷</button>
+    ${c.fixed ? `<button class="btn sm dan" data-act="payUnfix">確定を解除</button>` : `<button class="btn sm pri" data-act="payFix" ${c.setup ? '' : 'disabled'}>この明細を確定</button>`}</div>
+  <div class="g2 g2w">
+    ${slipHTML(c, key)}
+    <form class="card" data-form="payAdj"><h2>今月の調整</h2><input type="hidden" name="emp" value="${esc(sel.e.id)}">
+      ${c.fixed ? `<div class="alert"><span>確定済み（${new Date(c.fixedAt).toLocaleString('ja-JP')}）です。変更するには確定を解除してください。</span></div>` : '<p class="muted" style="margin-bottom:10px">空欄なら自動計算・設定額を使います。</p>'}
+      <div class="fx">${fin('absent','欠勤日数', adj.absent, '0', 'step="0.5" min="0"')}${fin('nencho','年末調整（還付＋／不足−）', adj.nencho, '0')}
+      ${fin('tax','所得税（上書き）', adj.tax, `自動 ${num(c.taxAuto)}`)}${fin('jumin','住民税（上書き）', adj.jumin, `設定 ${num(+(sel.e.pay||{}).jumin||0)}`)}
+      ${fin('rent','家賃前払', adj.rent, '0')}${fin('otherDed','その他控除', adj.otherDed, '0')}</div>
+      <div class="f"><label for="pa-odl">その他控除の名目</label><input id="pa-odl" name="otherDedLabel" maxlength="20" value="${esc(adj.otherDedLabel)}" placeholder="例：立替金" ${c.fixed ? 'disabled' : ''}></div>
+      <div class="fx">${fin('otherPay','その他支給（課税）', adj.otherPay, '0')}<div class="f"><label for="pa-opl">その他支給の名目</label><input id="pa-opl" name="otherPayLabel" maxlength="20" value="${esc(adj.otherPayLabel)}" placeholder="例：賞与・皆勤手当" ${c.fixed ? 'disabled' : ''}></div></div>
+      ${c.fixed ? '' : '<button class="btn pri">調整を保存</button>'}
+    </form>
+  </div>
+  <details class="card"><summary style="cursor:pointer;font-weight:900;font-size:22px">料率・割増率・支給日の設定</summary>
+    <form data-form="payRates" style="margin-top:12px">
+      <p class="muted" style="margin-bottom:10px">空欄は初期値（灰色の数字）を使います。協会けんぽの料率は毎年3月分から、雇用保険料率は4月から変わることがあります。確定済みの明細は変わりません。</p>
+      <div class="lab" style="margin-bottom:6px">保険料率（％・労使合計。雇用保険は本人負担分）</div>
+      <div class="fx">${rf('kenpo','健康保険')}${rf('kaigo','介護保険（40〜64歳）')}${rf('kosei','厚生年金')}${rf('kodomo','子ども・子育て支援金')}${rf('koyo','雇用保険（本人）',.001)}</div>
+      <div class="lab" style="margin-bottom:6px">割増率（時間給に掛ける倍率。深夜は加算分）</div>
+      <div class="fx">${rf('ot','時間外（月60hまで）')}${rf('ot60','月60h超')}${rf('night','深夜（加算）')}${rf('hol','法定休日')}${rf('legalIn','法内残業（0で支払わない）')}</div>
+      <div class="lab" style="margin-bottom:6px">支給日（所得税の年分の判定にも使います）</div>
+      <div class="fx"><div class="f"><label for="pr-pn">支給月</label><select id="pr-pn" name="payNext"><option value="0" ${!p.payNext ? 'selected' : ''}>締めた月（例 12/20締め→12月）</option><option value="1" ${p.payNext ? 'selected' : ''}>締めた月の翌月</option></select></div>
+        <div class="f"><label for="pr-pd">支給日</label><input id="pr-pd" name="payDay" type="number" min="1" max="31" value="${esc(ps.payDay ?? '')}" placeholder="25"></div></div>
+      <button class="btn pri">保存</button>
+    </form></details>`; }
 
 /* ── 管理者：有給 ── */
 function A_leave(){
@@ -747,6 +917,8 @@ function A_set(){
     <form class="card" data-form="settings"><h2>集計の設定</h2>
       <div class="f"><label for="s-c">締め日</label><select id="s-c" name="closingDay">${[...Array(27)].map((_,i) => i+1).map(d => `<option value="${d}" ${+(st.closingDay ?? 20) === d ? 'selected' : ''}>${d}日締め（翌日〜翌月${d}日）</option>`).join('')}<option value="31" ${+(st.closingDay ?? 20) === 31 ? 'selected' : ''}>月末締め</option></select></div>
       <div class="f"><label for="s-w">週の起算曜日（週40時間の計算）</label><select id="s-w" name="weekStart">${DOW.map((d,i) => `<option value="${i}" ${+(st.weekStart ?? 0) === i ? 'selected' : ''}>${d}曜日</option>`).join('')}</select></div>
+      <div class="f"><label for="s-om">労働時間制度（時間外の判定）</label><select id="s-om" name="otMode"><option value="henkei" ${isHenkei() ? 'selected' : ''}>1か月単位の変形労働時間制（変形期間全体の総枠で判定）</option><option value="std" ${!isHenkei() ? 'selected' : ''}>通常（1日8時間・週の法定時間で判定）</option></select></div>
+      <div class="f"><label for="s-wl">週の法定労働時間</label><select id="s-wl" name="weekLimit"><option value="44" ${weekLim() === 44 ? 'selected' : ''}>44時間（特例措置対象事業場：常時10人未満の飲食店など）</option><option value="40" ${weekLim() === 40 ? 'selected' : ''}>40時間</option></select></div>
       <div class="f"><label for="s-o">月の時間外 警告ライン（36協定の上限など）</label><input id="s-o" type="number" name="otAlert" min="1" max="100" value="${st.otAlert ?? 45}"></div>
       <button class="btn pri">保存</button></form>
     <div>
@@ -793,6 +965,24 @@ function empModal(id){
     <label class="chk"><input type="checkbox" name="retired" ${e.retired ? 'checked' : ''}>退職（一覧とログインから外す）</label>
     <div class="row end"><button type="button" class="btn" data-act="mclose">閉じる</button><button class="btn pri">保存</button></div></form>`); }
 
+function payModal(id){
+  const e = empById(id), p = e.pay || {};
+  const nf = (n, l, v, ph = '', ex = '') => `<div class="f"><label for="pm-${n}">${l}</label><input id="pm-${n}" name="${n}" type="number" inputmode="numeric" min="0" step="1" value="${esc(v ?? '')}" placeholder="${ph}" ${ex}></div>`;
+  openModal(`<form data-form="savePay"><h2>${esc(e.name)} の給与設定</h2><input type="hidden" name="id" value="${esc(id)}">
+    <div class="fx">${nf('base','基本給（月額）', p.base)}<div class="f"><label for="pm-g">等級</label><input id="pm-g" name="grade" maxlength="12" value="${esc(p.grade)}" placeholder="例：30等級"></div>
+    ${nf('familyAllow','家族手当', p.familyAllow, '0')}${nf('commute','通勤手当（非課税）', p.commute, '0')}
+    ${nf('posAllow','役職・その他手当', p.posAllow, '0')}<div class="f"><label for="pm-pl">その手当の名称</label><input id="pm-pl" name="posLabel" maxlength="12" value="${esc(p.posLabel)}" placeholder="役職手当"></div></div>
+    <p class="muted" style="margin:-4px 0 12px">役職・その他手当は残業代の時間給の計算に含めます。家族手当・通勤手当は含めません。</p>
+    <div class="fx">${nf('workDays','月の所定労働日数', p.workDays, '25', 'step="0.5"')}<div class="f"><label>1日の所定労働時間</label><input value="${dayStr(e.schedHours ?? 8)}時間（社員設定）" disabled></div></div>
+    <div class="lab" style="margin:4px 0 6px">社会保険・税</div>
+    <label class="chk"><input type="checkbox" name="shakai" ${p.shakai !== false ? 'checked' : ''}>健康保険・厚生年金に加入</label>
+    ${nf('stdPay','標準報酬月額', p.stdPay, '例：260000')}
+    <label class="chk"><input type="checkbox" name="kaigo" ${p.kaigo ? 'checked' : ''}>介護保険料を引く（40歳〜64歳）</label>
+    <label class="chk"><input type="checkbox" name="koyo" ${p.koyo !== false ? 'checked' : ''}>雇用保険に加入</label>
+    <div class="fx">${nf('deps','扶養親族等の数（源泉）', p.deps, '0', 'max="10"')}${nf('jumin','住民税（月額）', p.jumin, '0')}</div>
+    <p class="muted" style="margin-bottom:12px">標準報酬月額は「決定通知書」の金額です（毎年9月に見直し）。住民税は6月に年額が変わったら更新してください。</p>
+    <div class="row end"><button type="button" class="btn" data-act="mclose">閉じる</button><button class="btn pri">保存</button></div></form>`); }
+
 /* ════════ actions ════════ */
 const ACT = {
   ltab: d => { document.querySelectorAll('.ltab').forEach(b => b.classList.toggle('on', b.dataset.t === d.t)); $('#lf-staff').hidden = d.t !== 'staff'; $('#lf-admin').hidden = d.t !== 'admin'; showErr(''); },
@@ -801,6 +991,24 @@ const ACT = {
   per: d => { ui.period = +d.n === 0 ? periodOf(today()) : shiftPeriod(ui.period, +d.n); render(); },
   selEmp: d => { ui.emp = d.id; render(); },
   selLemp: d => { ui.lemp = d.id; render(); },
+  selPemp: d => { ui.pemp = d.id; render(); },
+  editPay: d => payModal(d.id),
+  printSlip: () => { document.body.classList.add('printslip'); window.print(); setTimeout(() => document.body.classList.remove('printslip'), 500); },
+  payFix: () => { const e = empById(ui.pemp), key = ui.period, c = payCalc(e, key, true);
+    const go = () => { setPath(`payroll/${key}/${e.id}/fixed`, JSON.parse(JSON.stringify(c))); setPath(`payroll/${key}/${e.id}/fixedAt`, Date.now()); toast('確定しました'); };
+    c.miss ? ask(`打刻漏れが ${c.miss}日 あります。このまま確定しますか？`, go, '確定する') : go(); },
+  payFixAll: () => { const key = ui.period, list = emps().filter(e => e.pay && +e.pay.base > 0 && !payAdj(key, e.id).fixed && (!e.retired || Object.keys(att(e.id)).some(d => d >= periodRange(key)[0])));
+    const miss = list.filter(e => summarize(e, key).s.miss).map(e => e.name);
+    ask(`${list.length}名の明細を確定しますか？${miss.length ? `<br><span class="muted">打刻漏れあり：${esc(miss.join('、'))}</span>` : ''}`, () => {
+      list.forEach(e => { setPath(`payroll/${key}/${e.id}/fixed`, JSON.parse(JSON.stringify(payCalc(e, key, true)))); setPath(`payroll/${key}/${e.id}/fixedAt`, Date.now()); }); toast(`${list.length}名を確定しました`); }, '確定する'); },
+  payUnfix: () => ask('確定を解除しますか？最新の勤怠と設定で再計算されます。', () => { setPath(`payroll/${ui.period}/${ui.pemp}/fixed`, null); setPath(`payroll/${ui.period}/${ui.pemp}/fixedAt`, null); toast('解除しました'); }, '解除する'),
+  csvPay: () => { const key = ui.period, rows = [['給与台帳', periodLabel(key), `支給日 ${ymdJ(payDate(key))}`],
+      ['社員','所属','等級','状態','所定日数','出勤日数','時間給','時間外(h)','うち60h超(h)','深夜(h)','休日(h)','法内残業(h)','基本給','役職等手当','家族手当','通勤手当','時間外労働賃金','欠勤控除','その他支給','年末調整','支給合計',
+       '健康保険料','介護保険料','厚生年金','雇用保険料','所得税','住民税','子ども子育て支援金','家賃前払','その他控除','控除合計','差引支給額']];
+    emps().forEach(e => { const c = payCalc(e, key); if(!c.setup && !c.fixed) return; if(e.retired && !c.fixed && !c.days) return;
+      rows.push([e.name, e.store, c.grade, c.fixed ? '確定' : '未確定', c.wd, c.days, c.hourly, hrs(c.otM), hrs(c.ot60M), hrs(c.nightM), hrs(c.holM), hrs(c.legalInM),
+        c.base, c.pos, c.fam, c.com, c.otPay, c.absent, c.otherPay, c.nencho, c.gross, c.kenpo, c.kaigo, c.kosei, c.koyo, c.tax, c.jumin, c.kodomo, c.rent, c.otherDed, c.ded, c.net]); });
+    dlCSV(rows, `給与台帳_${key}.csv`); },
   mclose: () => closeModal(),
   myes: () => { const f = modalYes; closeModal(); f && f(); },
   punch: d => {
@@ -877,7 +1085,20 @@ const FORMS = {
   addManual(fd, f){ setPath(`employees/${fd.get('emp')}/manual/${uid('m')}`, {date: fd.get('date'), days: +fd.get('days'), usedBefore: +fd.get('usedBefore') || 0, note: fd.get('note') || ''}); f.reset(); toast('登録しました'); },
   leaveReq(fd, f){ makeLeaves(fd, f, false); },
   leaveAdmin(fd, f){ makeLeaves(fd, f, true); },
-  settings(fd){ setPath('settings/closingDay', +fd.get('closingDay')); setPath('settings/weekStart', +fd.get('weekStart')); setPath('settings/otAlert', +fd.get('otAlert') || 45); toast('保存しました'); },
+  settings(fd){ setPath('settings/closingDay', +fd.get('closingDay')); setPath('settings/weekStart', +fd.get('weekStart')); setPath('settings/weekLimit', +fd.get('weekLimit') === 40 ? 40 : 44); setPath('settings/otMode', fd.get('otMode') === 'std' ? 'std' : 'henkei'); setPath('settings/otAlert', +fd.get('otAlert') || 45); toast('保存しました'); },
+  savePay(fd){ const id = fd.get('id'), n = k => { const v = fd.get(k); return v === '' || v == null ? null : +v; };
+    const p = {base: n('base'), grade: (fd.get('grade')||'').trim(), familyAllow: n('familyAllow'), commute: n('commute'), posAllow: n('posAllow'), posLabel: (fd.get('posLabel')||'').trim(),
+      workDays: n('workDays'), shakai: !!fd.get('shakai'), stdPay: n('stdPay'), kaigo: !!fd.get('kaigo'), koyo: !!fd.get('koyo'), deps: n('deps'), jumin: n('jumin')};
+    Object.keys(p).forEach(k => (p[k] === null || p[k] === '') && delete p[k]);
+    setPath(`employees/${id}/pay`, p); closeModal(); toast('保存しました'); },
+  payAdj(fd){ const emp = fd.get('emp'), a = {};
+    for(const k of ['absent','nencho','tax','jumin','rent','otherDed','otherPay']){ const v = fd.get(k); if(v !== '' && v != null) a[k] = +v; }
+    for(const k of ['otherPayLabel','otherDedLabel']){ const v = (fd.get(k)||'').trim(); if(v) a[k] = v; }
+    setPath(`payroll/${ui.period}/${emp}`, Object.keys(a).length ? a : null); toast('保存しました'); },
+  payRates(fd){ const p = {};
+    for(const k of ['kenpo','kaigo','kosei','kodomo','koyo','ot','ot60','night','hol','legalIn','payDay']){ const v = fd.get(k); if(v !== '' && v != null) p[k] = +v; }
+    p.payNext = +fd.get('payNext') ? 1 : 0;
+    setPath('settings/pay', p); toast('保存しました'); },
   async adminPw(fd, f){ const a = fd.get('p1'), b = fd.get('p2'); if(a.length < 6){ toast('6文字以上にしてください'); return; } if(a !== b){ toast('確認が一致しません'); return; }
     setPath('settings/adminHash', await hash(a)); f.reset(); toast('パスワードを変更しました'); },
 };
