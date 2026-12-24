@@ -1683,7 +1683,7 @@ function nenchoData(year){
       return{payDate:pd,period:pLabel(k),salary:c.grossPay-c.tT,commute:c.tT,social:0,tax:c.tax,days:c.days,status:'calc'};
     });
     const total=months.reduce((a,x)=>({salary:a.salary+x.salary,commute:a.commute+x.commute,social:a.social+x.social,tax:a.tax+x.tax}),{salary:0,commute:0,social:0,tax:0});
-    if(!total.salary)return;
+    if(!total.salary&&st.retired)return; // 名簿の全員（その年に支給のない退職者だけ除く）
     staff.push({id:'a:'+st.id,name:st.name,store:st.store,kubun:'part',retired:!!st.retired,months,total});
   });
   return{type:'kintai-nencho',v:1,source:'arubaito',label:'アルバイト',year,exportedAt:new Date().toISOString(),payRule:payRuleText(),
@@ -1692,13 +1692,13 @@ function nenchoData(year){
 function nenchoReady(){
   if(!staffList.length){alert('スタッフが登録されていません');return null;}
   const year=nenchoYear(),d=nenchoData(year);
-  if(!d.staff.length){alert(`${year}年に支払った給与がありません（${payRuleText()}で判定）`);return null;}
+  if(!d.staff.length){alert('書き出すスタッフがいません');return null;}
   return d;
 }
 function exportNencho(){
   const d=nenchoReady();if(!d)return;
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download=`年末調整用_アルバイト_${d.year}.json`;a.click();
-  alert(`✅ ${d.year}年分（${d.payRule}）${d.staff.length}人分を書き出しました。\n年末調整アプリの「データ」タブで、このファイルを読み込んでください。`);
+  alert(`✅ ${d.year}年分（${d.payRule}）スタッフ名簿の${d.staff.length}人分を書き出しました。\n年末調整アプリの「データ」タブで、このファイルを読み込んでください。`);
 }
 function copyNencho(){
   const d=nenchoReady();if(!d)return;

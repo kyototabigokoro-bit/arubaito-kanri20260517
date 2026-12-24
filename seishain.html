@@ -996,7 +996,7 @@ function nenchoData(year){
       if(!c.fixed && (!c.setup || !c.days)) return {payDate: pd, period: per, salary: 0, commute: 0, social: 0, tax: 0, days: 0, status: 'none'};
       return {payDate: pd, period: per, salary: c.taxable||0, commute: c.com||0, social: c.shaho||0, tax: c.tax||0, days: c.days||0, status: c.fixed ? 'fixed' : 'calc'}; });
     const total = months.reduce((a,x) => ({salary: a.salary+x.salary, commute: a.commute+x.commute, social: a.social+x.social, tax: a.tax+x.tax}), {salary:0, commute:0, social:0, tax:0});
-    if(!total.salary) return;
+    if(!total.salary && e.retired) return;   // 名簿の全員（その年に支給のない退職者だけ除く）
     staff.push({id: 's:'+e.id, name: e.name, store: e.store, kubun: 'sei', retired: !!e.retired, hireDate: e.hireDate || '', months, total});
   });
   return {type: 'kintai-nencho', v: 1, source: 'seishain', label: '正社員', year, exportedAt: new Date().toISOString(),
@@ -1004,7 +1004,7 @@ function nenchoData(year){
     note: '確定済みの月は確定額、未確定の月は勤怠と設定からの計算額。支給額は通勤手当（非課税）と年末調整の精算額を除いた額。', staff};
 }
 function nenchoReady(){ const year = nenchoYear(), d = nenchoData(year);
-  if(!d.staff.length){ toast(`${year}年に支払った給与がありません`); return null; } return d; }
+  if(!d.staff.length){ toast('書き出す社員がいません'); return null; } return d; }
 
 /* ════════ actions ════════ */
 const ACT = {
