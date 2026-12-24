@@ -435,6 +435,15 @@ h3{font-size:12px;font-weight:700;color:var(--ink2);margin-bottom:.75rem;text-tr
           <h2 style="margin-bottom:0">年次レポート（過去12ヶ月）</h2>
           <button class="btn btn-outline" onclick="exportAnnualCSV()" style="font-size:12px">📥 年次CSV出力</button>
         </div>
+        <div class="card" style="margin-bottom:1rem">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div><strong>年末調整アプリへ渡す</strong><div style="font-size:12px;color:var(--ink3);line-height:1.6;margin-top:2px" id="nencho-note"></div></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary" onclick="exportNencho()" style="font-size:12px">🧾 年末調整用に書き出す</button>
+              <button class="btn btn-outline" onclick="copyNencho()" style="font-size:12px">📋 コピー</button>
+            </div>
+          </div>
+        </div>
         <div id="annual-content"></div>
       </div>
 
@@ -475,6 +484,12 @@ h3{font-size:12px;font-weight:700;color:var(--ink2);margin-bottom:.75rem;text-tr
           <div class="list-item"><span>深夜手当（22:00以降）</span><span class="mono" style="color:var(--purple);font-weight:700">×1.25</span></div>
           <div class="list-item"><span>交通費</span><span class="mono" style="color:var(--green);font-weight:700">500円/日</span></div>
           <div class="list-item"><span>締め日</span><span class="mono" style="font-weight:700">毎月21日〜翌20日</span></div>
+          <div class="list-item" style="flex-wrap:wrap;gap:8px"><span>支給日<span style="display:block;font-size:11px;color:var(--ink3)">年末調整でどの年の給与かを決めるのに使います</span></span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <select id="pay-next" style="width:auto"><option value="1">締めた翌月</option><option value="0">締めた月</option></select>
+              <input type="number" id="pay-day" min="1" max="31" style="width:70px">日
+              <button class="btn btn-outline" onclick="savePaySettings()" style="font-size:12px">保存</button>
+            </span></div>
           <div class="list-item"><span>月額手当</span><span class="mono" style="font-weight:700">スタッフ設定で個別指定（課税対象）</span></div>
           <div class="list-item"><span>所得税（源泉徴収）</span><span class="mono" style="font-weight:700">月額表・甲欄の概算自動計算（扶養0人前提）</span></div>
         </div>
@@ -664,7 +679,7 @@ const FIREBASE_CONFIG = {
   appId: "1:88259781094:web:c503459cf7b7ce9e5db627"
 };
 const DB_ROOT = 'arubaito';
-const DEFAULT_SETTINGS = {busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0};
+const DEFAULT_SETTINGS = {busyStart:'12-21',busyEnd:'01-05',busyRateType:'fixed',busyRateValue:0,payNext:1,payDay:1};
 let fdb = null;           // firebase.database()
 let _synced = null;       // 最後にクラウドと一致していた状態（変更検知用）。null = 未接続
 let _connected = false;
@@ -1545,6 +1560,7 @@ function dlCSV(rows,name){
 
 /* ── ANNUAL ── */
 function renderAnnual(){
+  renderNenchoNote();
   const cont=document.getElementById('annual-content');
   const stores=STORE_OPTIONS;
   const fS=storeF==='all'?stores:[storeF];
@@ -1613,6 +1629,7 @@ function removeStaff(id){
   staffList=staffList.filter(s=>s.id!==id);cloudSave();renderAll();
 }
 function fillBusySettingsForm(){
+  const pn=document.getElementById('pay-next');if(pn){pn.value=String(appSettings.payNext?1:0);document.getElementById('pay-day').value=appSettings.payDay||1;}
   const a=document.getElementById('busy-start');if(!a)return;
   document.getElementById('busy-start').value=appSettings.busyStart;
   document.getElementById('busy-end').value=appSettings.busyEnd;
@@ -1631,6 +1648,67 @@ function saveBusySettings(){
   cloudSave();
   if(document.getElementById('monthly')?.classList.contains('active'))renderMonthlySummary();
   alert('✅ 繁忙期設定を保存しました');
+}
+function savePaySettings(){
+  const day=parseInt(document.getElementById('pay-day').value);
+  if(!(day>=1&&day<=31)){alert('支給日は1〜31で入力してください');return;}
+  appSettings.payNext=+document.getElementById('pay-next').value?1:0;
+  appSettings.payDay=day;
+  cloudSave();
+  alert(`✅ 支給日を「${appSettings.payNext?'締めた翌月':'締めた月'}の${day}日」にしました`);
+}
+
+/* ══ 年末調整アプリ連携 ══
+   年末調整は「その年に支払った給与」で計算するため、締め期間ごとの支給日で年を判定する。
+   key = 'YYYY-MM'（その月21日〜翌月20日）。締め日は key の翌月20日。 */
+function payDateOf(key){
+  const[y,m]=key.split('-').map(Number);
+  const pm=new Date(y,m+(appSettings.payNext?1:0),1);
+  const day=Math.min(+appSettings.payDay||1,new Date(pm.getFullYear(),pm.getMonth()+1,0).getDate());
+  return`${pm.getFullYear()}-${String(pm.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+}
+function keysPaidIn(year){
+  const out=[];
+  for(let i=-14;i<=12;i++){const d=new Date(year,i,1);const k=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;if(payDateOf(k).startsWith(year+'-'))out.push(k);}
+  return out;
+}
+const nenchoYear=()=>{const d=new Date();return d.getMonth()<2?d.getFullYear()-1:d.getFullYear();};
+const payRuleText=()=>`${appSettings.payNext?'締めた翌月':'締めた月'}の${appSettings.payDay||1}日払い`;
+function nenchoData(year){
+  const keys=keysPaidIn(year),staff=[];
+  staffList.forEach(st=>{
+    const months=keys.map(k=>{
+      const c=calcStaffPeriod(st,k),pd=payDateOf(k);
+      if(!c.days)return{payDate:pd,period:pLabel(k),salary:0,commute:0,social:0,tax:0,days:0,status:'none'};
+      return{payDate:pd,period:pLabel(k),salary:c.grossPay-c.tT,commute:c.tT,social:0,tax:c.tax,days:c.days,status:'calc'};
+    });
+    const total=months.reduce((a,x)=>({salary:a.salary+x.salary,commute:a.commute+x.commute,social:a.social+x.social,tax:a.tax+x.tax}),{salary:0,commute:0,social:0,tax:0});
+    if(!total.salary)return;
+    staff.push({id:'a:'+st.id,name:st.name,store:st.store,kubun:'part',retired:!!st.retired,months,total});
+  });
+  return{type:'kintai-nencho',v:1,source:'arubaito',label:'アルバイト',year,exportedAt:new Date().toISOString(),payRule:payRuleText(),
+    note:'支給額は交通費（非課税）を除いた額。所得税は月額表・甲欄の自動計算額（扶養0人・社会保険料なし前提）。',staff};
+}
+function nenchoReady(){
+  if(!staffList.length){alert('スタッフが登録されていません');return null;}
+  const year=nenchoYear(),d=nenchoData(year);
+  if(!d.staff.length){alert(`${year}年に支払った給与がありません（${payRuleText()}で判定）`);return null;}
+  return d;
+}
+function exportNencho(){
+  const d=nenchoReady();if(!d)return;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download=`年末調整用_アルバイト_${d.year}.json`;a.click();
+  alert(`✅ ${d.year}年分（${d.payRule}）${d.staff.length}人分を書き出しました。\n年末調整アプリの「データ」タブで、このファイルを読み込んでください。`);
+}
+function copyNencho(){
+  const d=nenchoReady();if(!d)return;
+  const t=JSON.stringify(d),ok=()=>alert(`✅ ${d.year}年分 ${d.staff.length}人分をコピーしました。\n年末調整アプリの「データ」タブに貼り付けてください。`);
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok).catch(()=>fallbackCopy(t));else fallbackCopy(t);
+}
+function renderNenchoNote(){
+  const el=document.getElementById('nencho-note');if(!el)return;
+  const year=nenchoYear(),keys=keysPaidIn(year);
+  el.textContent=`${year}年分＝${payRuleText()}で${year}年に支払った ${pLabel(keys[0]).split('〜')[0]}〜${pLabel(keys[keys.length-1]).split('〜')[1]} の勤務分（${keys.length}回）`;
 }
 function renderStaffList(){
   const el=document.getElementById('staff-list');

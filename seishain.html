@@ -818,7 +818,7 @@ function A_pay(){
   const rf = (n, l, step = .01) => `<div class="f"><label for="pr-${n}">${l}</label><input id="pr-${n}" name="${n}" type="number" step="${step}" min="0" value="${esc(ps[n] ?? '')}" placeholder="${PAY_DEF[n]}"></div>`;
   return `<h1>給与計算</h1><p class="lead">勤怠の締め期間（${periodLabel(key)}）の時間外・深夜・休日労働から計算します。確定すると、その月の明細が固定されます。</p>
   ${pnav()}
-  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">全社員</h2><span class="sp"></span>${unfixed ? `<button class="btn sm" data-act="payFixAll">未確定 ${unfixed}名をまとめて確定</button>` : ''}<button class="btn sm" data-act="csvPay">給与台帳CSV</button></div>
+  <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">全社員</h2><span class="sp"></span>${unfixed ? `<button class="btn sm" data-act="payFixAll">未確定 ${unfixed}名をまとめて確定</button>` : ''}<button class="btn sm" data-act="csvPay">給与台帳CSV</button><button class="btn sm" data-act="nenchoOut">年末調整用に書き出す</button><button class="btn sm" data-act="nenchoCopy">コピー</button></div>
     <div class="scroll"><table class="stack"><thead><tr><th>社員</th><th class="n">基本給</th><th class="n">時間外等</th><th class="n">支給合計</th><th class="n">控除合計</th><th class="n">差引支給額</th><th>状態</th></tr></thead><tbody>
     ${rows.map(({e,c}) => `<tr class="click ${e.id === ui.pemp ? 'sel' : ''}" data-act="selPemp" data-id="${esc(e.id)}"><td data-l="社員"><b>${esc(e.name)}</b></td>
       <td class="n" data-l="基本給">${num(c.base)}</td><td class="n" data-l="時間外等">${num(c.otPay)}</td><td class="n" data-l="支給合計">${num(c.gross)}</td><td class="n" data-l="控除合計">${num(c.ded)}</td><td class="n" data-l="差引支給額"><b>${num(c.net)}</b></td>
@@ -983,8 +983,37 @@ function payModal(id){
     <p class="muted" style="margin-bottom:12px">標準報酬月額は「決定通知書」の金額です（毎年9月に見直し）。住民税は6月に年額が変わったら更新してください。</p>
     <div class="row end"><button type="button" class="btn" data-act="mclose">閉じる</button><button class="btn pri">保存</button></div></form>`); }
 
+/* ════════ 年末調整アプリ連携 ════════
+   年末調整は「その年に支払った給与」で計算するので、支給日（設定の支給月・支給日）で年を判定する。
+   確定済みの月は確定額、未確定の月は勤怠と設定からの計算額。勤怠も確定もない月は「なし」。 */
+const nenchoYear = () => { const d = new Date(); return d.getMonth() < 2 ? d.getFullYear()-1 : d.getFullYear(); };
+function nenchoData(year){
+  const p = PR(), keys = [];
+  for(let i = -14; i <= 12; i++){ const k = shiftPeriod(`${year}-01`, i); if(payDate(k).startsWith(year+'-')) keys.push(k); }
+  const staff = [];
+  emps().forEach(e => {
+    const months = keys.map(k => { const c = payCalc(e, k), pd = payDate(k), per = periodLabel(k).replace(/ /g,'');
+      if(!c.fixed && (!c.setup || !c.days)) return {payDate: pd, period: per, salary: 0, commute: 0, social: 0, tax: 0, days: 0, status: 'none'};
+      return {payDate: pd, period: per, salary: c.taxable||0, commute: c.com||0, social: c.shaho||0, tax: c.tax||0, days: c.days||0, status: c.fixed ? 'fixed' : 'calc'}; });
+    const total = months.reduce((a,x) => ({salary: a.salary+x.salary, commute: a.commute+x.commute, social: a.social+x.social, tax: a.tax+x.tax}), {salary:0, commute:0, social:0, tax:0});
+    if(!total.salary) return;
+    staff.push({id: 's:'+e.id, name: e.name, store: e.store, kubun: 'sei', retired: !!e.retired, hireDate: e.hireDate || '', months, total});
+  });
+  return {type: 'kintai-nencho', v: 1, source: 'seishain', label: '正社員', year, exportedAt: new Date().toISOString(),
+    payRule: `${p.payNext ? '締めた翌月' : '締めた月'}の${p.payDay || 25}日払い`,
+    note: '確定済みの月は確定額、未確定の月は勤怠と設定からの計算額。支給額は通勤手当（非課税）と年末調整の精算額を除いた額。', staff};
+}
+function nenchoReady(){ const year = nenchoYear(), d = nenchoData(year);
+  if(!d.staff.length){ toast(`${year}年に支払った給与がありません`); return null; } return d; }
+
 /* ════════ actions ════════ */
 const ACT = {
+  nenchoOut: () => { const d = nenchoReady(); if(!d) return;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)], {type: 'application/json'})); a.download = `年末調整用_正社員_${d.year}.json`; document.body.appendChild(a); a.click(); a.remove();
+    toast(`${d.year}年分 ${d.staff.length}名を書き出しました。年末調整アプリの「データ」タブで読み込んでください`); },
+  nenchoCopy: () => { const d = nenchoReady(); if(!d) return; const t = JSON.stringify(d);
+    const ok = () => toast(`${d.year}年分 ${d.staff.length}名をコピーしました。年末調整アプリに貼り付けてください`);
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok).catch(() => toast('コピーできませんでした。「書き出す」を使ってください')); else toast('コピーできませんでした。「書き出す」を使ってください'); },
   ltab: d => { document.querySelectorAll('.ltab').forEach(b => b.classList.toggle('on', b.dataset.t === d.t)); $('#lf-staff').hidden = d.t !== 'staff'; $('#lf-admin').hidden = d.t !== 'admin'; showErr(''); },
   logout: () => logout(),
   tab: d => { tab = d.t; ui.period = periodOf(today()); render(); window.scrollTo(0,0); },
